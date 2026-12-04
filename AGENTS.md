@@ -1975,3 +1975,98 @@ statements that the responsive frontend is absent. Phase 7 has not been started.
   The ChatGPT Sites frontend still needs the owner's Codex publish from main.
   Final confirmation: open the app after the free instance has slept 15 min
   and verify it loads within about two minutes.
+
+## 2026-12-03 - Local household ledger draft
+
+- The owner asked for a daily household ledger like the gratitude journal, with
+  its own page, because savings feel smaller than expected. Requested fields:
+  where the money went, amount, expense or income, and for expenses how
+  necessary the spending was. It must appear only from 2026-12-25 (payday).
+  Local draft only: no commit, push, Render or Worker deployment yet.
+- Backend: new `ledger_entries` table (entry_date, entry_type EXPENSE/INCOME,
+  place, whole-won integer amount 1..1,000,000,000, necessity ESSENTIAL/
+  FLEXIBLE/AVOIDABLE for expenses and NULL for income). APIs: `GET
+  /api/ledger/settings` ({start_date, active}), `GET/POST /api/ledger`,
+  `PUT/DELETE /api/ledger/{id}` and `PUT /api/ledger/today/status`
+  ({completed}). New table only; existing data is untouched.
+- A protected daily "가계부 쓰기" Today prompt is materialized from the start
+  date. Unlike the gratitude prompt it is never completed by saving entries:
+  only the ledger page's "작성 완료" (the status endpoint) completes or reopens
+  it, so a no-spend day can be closed too. The start date defaults to
+  2026-12-25 and can be moved with the optional `LEDGER_START_DATE` environment
+  variable (ISO date); an invalid value falls back to the default.
+- Frontend: new 가계부 view (form with 지출/수입 toggle, 사용처, amount with
+  thousands separators, three necessity choices that start unselected; today's
+  "작성 완료" card; pay-cycle summary from the 25th to the 24th with income,
+  expense, remaining money and a necessity breakdown; records grouped by day
+  with edit and guarded delete). The Today checklist's ledger check and title
+  open that page. The navigation entry is hidden until the backend reports
+  `active`, and a backend without the ledger API leaves the page working.
+  The mobile bottom navigation sizes its columns from the visible item count
+  (eight items fit at 375 px).
+- Assumptions to confirm with the owner: pay cycle fixed to the 25th in
+  `ledger-view.tsx` (PAY_DAY), three necessity labels (꼭 필요 / 줄일 수 있음 /
+  안 써도 됐음), no memo or category field, completion only for today.
+- Verification: 231 backend tests passed on Python 3.12 (6 new in
+  test_ledger.py; conftest disables the ledger prompt for older Today tests);
+  frontend tsc, ESLint and the Vinext production build passed. Local browser
+  smoke on a throwaway SQLite database with `LEDGER_START_DATE=2026-12-01`
+  covered check-to-page navigation, adding an entry, "작성 완료" reflected in
+  Today, and 1400/1024/375 px layouts without horizontal scroll. With the real
+  default date the same build showed no ledger tab or prompt on 2026-12-03.
+- Deployment order when approved: Render backend first, then the Cloudflare
+  Worker, because the new page needs the ledger API.
+
+## 2026-12-03 - Local draft: savings type, gratitude checklist fix, daily meal log
+
+- Follow-up to the ledger draft, still local only (no commit, push or deploy).
+- Ledger: added a third entry type `SAVING` (저축·투자) beside EXPENSE and
+  INCOME. It never carries a necessity level. The page has a three-way type
+  toggle, a fourth summary tile and a saving rate; "남은 돈" is now income
+  minus expenses minus savings. The table CHECK was widened before any
+  deployment, so no migration is needed (local preview databases were rebuilt).
+- Gratitude journal report ("sometimes does not work"): reproduced locally.
+  Saving an entry completed the day's "감사일기 쓰기" prompt in the backend, but
+  the frontend never reloaded the checklist, so the check stayed empty until a
+  page reload (meal saves already reloaded it; gratitude saves did not).
+  Add, edit and delete now refresh today and week items. A second cause was
+  fixed at the same time: a tab left open overnight kept yesterday's checklist
+  and form dates, so returning to the tab on a new Asia/Seoul day now reloads
+  the data and remounts the views (visibilitychange/focus only, no timer).
+- Daily meal log: a protected "식단 기록" Today prompt is materialized every day
+  (`DAILY_DIET_PROMPT`, disabled in conftest for older Today tests). Like the
+  ledger it is completed only explicitly: its check and title open Health >
+  식단, where a "기록 완료" card calls `PUT /api/body/meals/today/status`
+  ({completed}). The Sunday "주간 식단 평가" prompt is unchanged. The shared
+  request model is `TodayPromptStatusUpdate`.
+- Verification: 234 backend tests passed (3 new in test_diet_prompt.py, ledger
+  tests extended for SAVING); frontend tsc, ESLint and the Vinext production
+  build passed. Local browser smoke confirmed the gratitude check updates right
+  after saving, the meal-log check opens the diet tab and "기록 완료" reaches
+  Today, a saving entry updates the tiles and day totals, and the 375 px layout
+  has no horizontal scroll.
+- Open choices for the owner: explicit completion for the meal log (versus
+  auto-completing on the first meal), and savings subtracted from "남은 돈".
+
+## 2026-12-04 - Ledger, daily meal log and gratitude fix: release candidate
+
+- The owner reviewed the local draft and asked to prepare it for deployment
+  as it is. This entry records the release candidate; nothing is deployed yet.
+- README documents the three protected daily prompts, the ledger fields, the
+  pay-cycle summary, `LEDGER_START_DATE` and the new endpoints;
+  `backend/.env.example` lists the optional variable.
+- Release verification: 234 backend tests passed on Python 3.12; frontend tsc,
+  ESLint and the Vinext production build passed; `deploy-cloudflare.mjs
+  --skip-build --dry-run` passed with only the BACKEND_API_URL binding
+  (1354 KiB upload, 400 KiB gzip); wrangler is still logged in on this PC.
+  Secret-pattern scan of the change found nothing.
+- Production impact: one new table (`ledger_entries`, created on startup) and
+  new Today rows; no ALTER on existing tables and no change to existing rows.
+  From the backend deploy on, a "식단 기록" prompt appears every day; the ledger
+  tab and "가계부 쓰기" stay hidden until 2026-12-25 with no further deploy.
+  Weekly Plan does not list protected prompts, so past days gain no visible rows.
+- Deployment order: push main, deploy Render `personal-planning-agent-api-64ij`
+  first (manual "Deploy latest commit" if it does not start by itself), confirm
+  `/health` and `/api/ledger/settings` in OpenAPI, then run the Worker deploy.
+  The old frontend tolerates the new backend and the new frontend tolerates an
+  old backend (the ledger fetch failure is ignored), so a brief mismatch is safe.

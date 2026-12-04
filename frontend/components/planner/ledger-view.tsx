@@ -1,0 +1,221 @@
+"use client"
+
+import { FormEvent, useMemo, useRef, useState } from "react"
+import { Check, ChevronLeft, ChevronRight, Pencil, PiggyBank, Plus, Save, Trash2, Undo2, Wallet, X } from "lucide-react"
+import type { LedgerDraft, LedgerEntry, LedgerEntryType, LedgerNecessity, TodayItem } from "@/lib/types"
+import { dateKey, formatDate } from "@/components/planner/helpers"
+import { LoadingCards } from "@/components/planner/shared"
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+
+// Summaries follow the pay cycle: each period starts on payday and ends the day before the next one.
+const PAY_DAY = 25
+const MAX_AMOUNT = 1_000_000_000
+
+const typeOrder: LedgerEntryType[] = ["EXPENSE", "INCOME", "SAVING"]
+// "sign" is what the amount shows in the list; savings are set aside rather than spent, so they carry none.
+const typeMeta: Record<LedgerEntryType, { label: string; placeLabel: string; placeholder: string; chip: string; amount: string; sign: string }> = {
+  EXPENSE: { label: "지출", placeLabel: "사용처", placeholder: "예: 점심 식사, 편의점, 택시", chip: "bg-[#F3EFF7] text-[#5A6185]", amount: "text-[#2B3561]", sign: "-" },
+  INCOME: { label: "수입", placeLabel: "들어온 곳", placeholder: "예: 월급, 중고 판매", chip: "bg-[#E4EEFF] text-[#3F5FA8]", amount: "text-[#3F5FA8]", sign: "+" },
+  SAVING: { label: "저축·투자", placeLabel: "넣은 곳", placeholder: "예: 적금, 주식, 연금저축", chip: "bg-[#DDF3E4] text-[#2F7A4F]", amount: "text-[#2F7A4F]", sign: "" },
+}
+
+const necessityOrder: LedgerNecessity[] = ["ESSENTIAL", "FLEXIBLE", "AVOIDABLE"]
+const necessityMeta: Record<LedgerNecessity, { label: string; hint: string; chip: string; bar: string; selected: string }> = {
+  ESSENTIAL: { label: "꼭 필요", hint: "월세·공과금·식비처럼 반드시 나가는 돈", chip: "bg-[#E4EEFF] text-[#3F5FA8]", bar: "bg-[#8AB4FF]", selected: "border-[#8AB4FF] bg-[#EEF4FF]" },
+  FLEXIBLE: { label: "줄일 수 있음", hint: "필요했지만 덜 쓸 수 있었던 돈", chip: "bg-[#FFF1CC] text-[#8A6A12]", bar: "bg-[#F2C94C]", selected: "border-[#F2C94C] bg-[#FFF8E1]" },
+  AVOIDABLE: { label: "안 써도 됐음", hint: "없어도 괜찮았던 돈", chip: "bg-[#FFD0E1] text-[#C0456B]", bar: "bg-[#F48FB1]", selected: "border-[#F48FB1] bg-[#FFEEF4]" },
+}
+
+const won = (value: number) => `${new Intl.NumberFormat("ko-KR").format(value)}원`
+const dayLabel = (day: string, options: Intl.DateTimeFormatOptions) => formatDate(`${day}T12:00:00+09:00`, options)
+const sumOf = (items: LedgerEntry[], type: LedgerEntryType) => items.reduce((sum, entry) => entry.entry_type === type ? sum + entry.amount : sum, 0)
+
+function cycleStart(day: string, offset: number) {
+  const [year, month, date] = day.split("-").map(Number)
+  const index = year * 12 + (month - 1) + (date >= PAY_DAY ? 0 : -1) + offset
+  return `${Math.floor(index / 12)}-${String(index % 12 + 1).padStart(2, "0")}-${PAY_DAY}`
+}
+
+function cycleEnd(start: string) {
+  const [year, month] = start.split("-").map(Number)
+  const next = new Date(Date.UTC(year, month, PAY_DAY))
+  next.setUTCDate(next.getUTCDate() - 1)
+  return next.toISOString().slice(0, 10)
+}
+
+export function LedgerView({ loading, entries, todayPrompt, addEntry, editEntry, removeEntry, setTodayDone }: {
+  loading: boolean
+  entries: LedgerEntry[]
+  todayPrompt: TodayItem | undefined
+  addEntry: (value: LedgerDraft) => Promise<void>
+  editEntry: (id: number, value: LedgerDraft) => Promise<void>
+  removeEntry: (id: number) => Promise<void>
+  setTodayDone: (completed: boolean) => Promise<void>
+}) {
+  const today = dateKey(new Date())
+  const formRef = useRef<HTMLFormElement>(null)
+  const [entryDate, setEntryDate] = useState(today)
+  const [entryType, setEntryType] = useState<LedgerEntryType>("EXPENSE")
+  const [place, setPlace] = useState("")
+  const [amountDigits, setAmountDigits] = useState("")
+  // Deliberately unselected: every expense gets a conscious judgment.
+  const [necessity, setNecessity] = useState<LedgerNecessity | null>(null)
+  const [editingId, setEditingId] = useState<number | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [settling, setSettling] = useState(false)
+  const [offset, setOffset] = useState(0)
+
+  const amount = Number(amountDigits || 0)
+  const canSave = place.trim().length > 0 && amount > 0 && amount <= MAX_AMOUNT && (entryType !== "EXPENSE" || necessity !== null)
+  const done = todayPrompt?.status === "COMPLETED"
+
+  const start = cycleStart(today, offset)
+  const end = cycleEnd(start)
+  const period = useMemo(() => entries.filter((entry) => entry.entry_date >= start && entry.entry_date <= end), [entries, start, end])
+  const summary = useMemo(() => {
+    const byLevel: Record<LedgerNecessity, number> = { ESSENTIAL: 0, FLEXIBLE: 0, AVOIDABLE: 0 }
+    for (const entry of period) if (entry.entry_type === "EXPENSE" && entry.necessity) byLevel[entry.necessity] += entry.amount
+    return { income: sumOf(period, "INCOME"), expense: sumOf(period, "EXPENSE"), saving: sumOf(period, "SAVING"), byLevel, reducible: byLevel.FLEXIBLE + byLevel.AVOIDABLE }
+  }, [period])
+  const days = useMemo(() => {
+    const groups = new Map<string, LedgerEntry[]>()
+    for (const entry of period) groups.set(entry.entry_date, [...(groups.get(entry.entry_date) ?? []), entry])
+    return [...groups.entries()]
+  }, [period])
+  const todayEntries = entries.filter((entry) => entry.entry_date === today)
+  const totalsText = (items: LedgerEntry[], always: LedgerEntryType | null) => typeOrder
+    .map((type) => ({ type, total: sumOf(items, type) }))
+    .filter(({ type, total }) => total > 0 || type === always)
+    .map(({ type, total }) => `${type === "SAVING" ? "저축" : typeMeta[type].label} ${won(total)}`).join(" · ")
+  const share = (value: number) => summary.expense ? Math.round(value / summary.expense * 100) : 0
+  // Money still on hand: what came in, minus what was spent and what was set aside.
+  const balance = summary.income - summary.expense - summary.saving
+  const savingRate = summary.income ? Math.round(summary.saving / summary.income * 100) : 0
+
+  function resetForm() { setPlace(""); setAmountDigits(""); setNecessity(null); setEditingId(null) }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (!canSave) return
+    const draft: LedgerDraft = { entry_date: entryDate, entry_type: entryType, place: place.trim(), amount, necessity: entryType === "EXPENSE" ? necessity : null }
+    setSaving(true)
+    try {
+      if (editingId !== null) await editEntry(editingId, draft)
+      else await addEntry(draft)
+      resetForm()
+    } catch {
+      // The failure toast was already shown; keep the form so the entry can be retried.
+    } finally { setSaving(false) }
+  }
+
+  function startEdit(entry: LedgerEntry) {
+    setEditingId(entry.id); setEntryDate(entry.entry_date); setEntryType(entry.entry_type)
+    setPlace(entry.place); setAmountDigits(String(entry.amount)); setNecessity(entry.necessity)
+    formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+  }
+
+  async function remove(id: number) {
+    await removeEntry(id)
+    if (editingId === id) resetForm()
+  }
+
+  async function settle(completed: boolean) {
+    setSettling(true)
+    try { await setTodayDone(completed) } finally { setSettling(false) }
+  }
+
+  const tile = "flex min-w-0 items-center justify-between gap-3 rounded-2xl px-4 py-3 sm:block sm:p-3"
+  const tileAmount = "whitespace-nowrap text-lg font-bold tabular-nums sm:mt-1"
+
+  return <section aria-labelledby="ledger-heading">
+    <div className="mb-6"><p className="mb-1 text-sm font-semibold text-[#E85D8E]">LEDGER</p><h2 id="ledger-heading" className="font-display text-xl text-[#2B3561] md:text-2xl">돈이 어디로 가는지 적어봐요</h2><p className="mt-2 text-sm text-[#8A8FA8]">쓴 돈마다 꼭 필요했는지 표시하면, 돈이 모이지 않는 이유가 보입니다.</p></div>
+
+    <div className="grid gap-6 lg:grid-cols-[minmax(300px,0.8fr)_minmax(0,1.2fr)]">
+      <div className="grid h-fit gap-4">
+        <form ref={formRef} onSubmit={submit} className="scroll-mt-4 rounded-[1.35rem] border border-[#F0D3E0] bg-white p-5 shadow-[0_8px_24px_rgba(34,64,53,0.08)] sm:p-6">
+          <h3 className="flex items-center gap-2 font-bold text-[#2F3660]"><Wallet className="size-5 text-[#E85D8E]" />{editingId !== null ? "기록 수정" : "가계부 쓰기"}</h3>
+
+          <div role="radiogroup" aria-label="지출, 수입 또는 저축·투자" className="mt-5 grid grid-cols-3 gap-1 rounded-2xl bg-[#F6F2F9] p-1">
+            {typeOrder.map((type) => <button key={type} type="button" role="radio" aria-checked={entryType === type} onClick={() => setEntryType(type)} className={`h-11 rounded-xl text-sm font-semibold transition ${entryType === type ? "bg-white text-[#2B3561] shadow-sm" : "text-[#8A8FA8] hover:text-[#4A5590]"}`}>{typeMeta[type].label}</button>)}
+          </div>
+
+          <label className="mt-4 grid gap-1.5 text-sm font-medium">날짜<Input required type="date" max={today} value={entryDate} onChange={(event) => setEntryDate(event.target.value)} className="h-11" /></label>
+          <label className="mt-4 grid gap-1.5 text-sm font-medium">{typeMeta[entryType].placeLabel}<Input required autoComplete="off" maxLength={120} value={place} onChange={(event) => setPlace(event.target.value)} placeholder={typeMeta[entryType].placeholder} className="h-11 text-base" /></label>
+          <label className="mt-4 grid gap-1.5 text-sm font-medium">금액<span className="relative"><Input required inputMode="numeric" autoComplete="off" value={amountDigits ? new Intl.NumberFormat("ko-KR").format(amount) : ""} onChange={(event) => setAmountDigits(event.target.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, 10))} placeholder="0" className="h-11 pr-9 text-right text-base tabular-nums" /><span className="pointer-events-none absolute inset-y-0 right-3 grid place-items-center text-sm text-[#8A8FA8]">원</span></span></label>
+          {amount > MAX_AMOUNT && <p role="alert" className="mt-1 text-xs text-[#C0456B]">금액은 10억 원 이하로 입력해 주세요.</p>}
+
+          {entryType === "EXPENSE" && <fieldset className="mt-4">
+            <legend className="text-sm font-medium">꼭 써야 했던 돈인가요?</legend>
+            <div role="radiogroup" aria-label="필수 지출 레벨" className="mt-2 grid gap-2">
+              {necessityOrder.map((level) => <button key={level} type="button" role="radio" aria-checked={necessity === level} onClick={() => setNecessity(level)} className={`flex min-h-12 items-center gap-3 rounded-xl border px-3 py-2 text-left transition ${necessity === level ? necessityMeta[level].selected : "border-[#EFE9F4] bg-white hover:bg-[#FBF9FC]"}`}>
+                <span className={`grid size-5 shrink-0 place-items-center rounded-full border-2 ${necessity === level ? "border-[#2B3561] bg-[#2B3561] text-white" : "border-[#B9BCD0] bg-white"}`}>{necessity === level && <Check className="size-3" />}</span>
+                <span className="min-w-0"><span className="block text-sm font-semibold text-[#2F3660]">{necessityMeta[level].label}</span><span className="block text-xs text-[#8A8FA8]">{necessityMeta[level].hint}</span></span>
+              </button>)}
+            </div>
+          </fieldset>}
+          {entryType === "SAVING" && <p className="mt-4 rounded-xl bg-[#F1F8F3] px-3 py-2 text-xs leading-5 text-[#2F7A4F]">적금·예금·주식·연금처럼 모아 두려고 옮긴 돈입니다. 지출로 세지 않고 따로 집계합니다.</p>}
+
+          <div className="mt-5 flex gap-2">
+            {editingId !== null && <Button type="button" variant="outline" onClick={resetForm} className="h-11"><X />취소</Button>}
+            <Button type="submit" disabled={saving || !canSave} className="h-11 flex-1 bg-[#2B3561] hover:bg-[#3A4578]">{editingId !== null ? <Save /> : <Plus />}{saving ? "저장 중" : editingId !== null ? "수정 저장" : "기록 추가"}</Button>
+          </div>
+        </form>
+
+        <section aria-labelledby="ledger-done-heading" className={`rounded-[1.35rem] border p-5 ${done ? "border-[#CFE3D6] bg-[#F1F8F3]" : "border-[#F0D3E0] bg-[#FFF2F7]"}`}>
+          <h3 id="ledger-done-heading" className="font-bold text-[#2F3660]">{done ? "오늘 가계부 작성 완료" : "오늘 쓴 돈을 다 적었나요?"}</h3>
+          <p className="mt-1 text-sm text-[#5A6185]">오늘 {totalsText(todayEntries, "EXPENSE")} · {todayEntries.length}건</p>
+          <p className="mt-1 text-xs text-[#8A8FA8]">{done ? "오늘 체크리스트의 ‘가계부 쓰기’가 완료로 표시됐습니다." : "작성 완료를 누르면 오늘 체크리스트의 ‘가계부 쓰기’가 완료됩니다. 쓴 돈이 없는 날도 눌러 주세요."}</p>
+          {done
+            ? <Button type="button" variant="ghost" size="sm" disabled={settling} onClick={() => void settle(false)} className="mt-3 text-[#5A6185]"><Undo2 />완료 취소</Button>
+            : <Button type="button" disabled={settling} onClick={() => void settle(true)} className="mt-3 h-11 w-full rounded-xl bg-[#E85D8E] text-white hover:bg-[#D94C7E]"><Check />{settling ? "처리 중" : "작성 완료"}</Button>}
+        </section>
+      </div>
+
+      <div className="grid min-w-0 gap-4">
+        <section aria-label="월급 주기 요약" className="rounded-[1.35rem] border bg-white p-4 sm:p-5">
+          <div className="flex items-center justify-between gap-3">
+            <Button type="button" variant="outline" size="icon" aria-label="이전 월급 주기" onClick={() => setOffset(offset - 1)} className="size-9 shrink-0"><ChevronLeft /></Button>
+            <div className="min-w-0 text-center"><p className="font-display text-lg text-[#2B3561]">{dayLabel(start, { month: "long", day: "numeric" })} ~ {dayLabel(end, { month: "long", day: "numeric" })}</p><p className="text-xs text-[#8A8FA8]">{offset === 0 ? "이번 월급 주기" : "지난 월급 주기"} · 매월 {PAY_DAY}일 시작</p></div>
+            <Button type="button" variant="outline" size="icon" aria-label="다음 월급 주기" disabled={offset >= 0} onClick={() => setOffset(offset + 1)} className="size-9 shrink-0"><ChevronRight /></Button>
+          </div>
+
+          {/* Rows on phones so an amount never breaks mid-number; a two-by-two grid once there is room. */}
+          <div className="mt-4 grid gap-2 sm:grid-cols-2">
+            <div className={`${tile} bg-[#E4EEFF]`}><p className="text-xs font-semibold text-[#3F5FA8]">수입</p><p className={`${tileAmount} text-[#2B3561]`}>{won(summary.income)}</p></div>
+            <div className={`${tile} bg-[#FFE4EE]`}><p className="text-xs font-semibold text-[#C0456B]">지출</p><p className={`${tileAmount} text-[#2B3561]`}>{won(summary.expense)}</p></div>
+            <div className={`${tile} bg-[#DDF3E4]`}><p className="flex items-center gap-1 text-xs font-semibold text-[#2F7A4F]"><PiggyBank className="size-3.5" />저축·투자</p><p className={`${tileAmount} text-[#2B3561]`}>{won(summary.saving)}</p></div>
+            <div className={`${tile} bg-[#E8E3FB]`}><p className="text-xs font-semibold text-[#5B4EA8]">남은 돈</p><p className={`${tileAmount} ${balance < 0 ? "text-[#C0456B]" : "text-[#2B3561]"}`}>{balance < 0 ? "-" : ""}{won(Math.abs(balance))}</p></div>
+          </div>
+          <p className="mt-2 text-xs text-[#8A8FA8]">남은 돈 = 수입 − 지출 − 저축·투자{summary.income > 0 && ` · 수입의 ${savingRate}%를 저축·투자했습니다`}</p>
+
+          <div className="mt-5 border-t border-[#EFE9F4] pt-4">
+            <h3 className="text-sm font-bold text-[#2F3660]">지출은 얼마나 꼭 필요했나요</h3>
+            {summary.expense === 0 ? <p className="mt-2 text-sm text-[#A3A7BC]">이 주기에 기록한 지출이 없습니다.</p> : <>
+              <div role="img" aria-label={necessityOrder.map((level) => `${necessityMeta[level].label} ${share(summary.byLevel[level])}%`).join(", ")} className="mt-3 flex h-3 overflow-hidden rounded-full bg-[#F3EFF7]">{necessityOrder.map((level) => summary.byLevel[level] > 0 && <span key={level} className={necessityMeta[level].bar} style={{ width: `${summary.byLevel[level] / summary.expense * 100}%` }} />)}</div>
+              <ul className="mt-3 grid gap-2">{necessityOrder.map((level) => <li key={level} className="flex items-center justify-between gap-3 text-sm"><span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${necessityMeta[level].chip}`}>{necessityMeta[level].label}</span><span className="tabular-nums text-[#2F3660]"><span className="font-semibold">{won(summary.byLevel[level])}</span><span className="ml-2 inline-block w-10 text-right text-[#8A8FA8]">{share(summary.byLevel[level])}%</span></span></li>)}</ul>
+              <p className="mt-3 rounded-xl bg-[#FBF9FC] px-3 py-2 text-sm text-[#5A6185]">줄일 수 있었던 돈은 <strong className="text-[#2B3561]">{won(summary.reducible)}</strong>으로, 지출의 {share(summary.reducible)}%입니다.</p>
+            </>}
+          </div>
+        </section>
+
+        <section className="min-w-0 rounded-[1.35rem] border bg-white" aria-label="가계부 기록">
+          <div className="flex items-center justify-between gap-3 border-b border-[#EFE9F4] px-4 py-3 sm:px-5"><h3 className="font-bold text-[#2F3660]">기록</h3><p className="text-sm text-[#8A8FA8]">{period.length}건</p></div>
+          {loading ? <div className="p-4"><LoadingCards /></div> : period.length === 0 ? <div className="px-4 py-12 text-center"><p className="font-medium text-[#5A6185]">이 주기에 적은 기록이 없습니다</p><p className="mt-1 text-sm text-[#A3A7BC]">오늘 쓴 돈부터 하나씩 적어 보세요.</p></div> : <ul>{days.map(([day, items]) => <li key={day}>
+            <div className="flex items-center justify-between gap-3 bg-[#FBF9FC] px-4 py-2 text-xs font-semibold text-[#8A8FA8] sm:px-5"><span className="shrink-0">{dayLabel(day, { month: "long", day: "numeric", weekday: "short" })}</span><span className="text-right tabular-nums">{totalsText(items, null)}</span></div>
+            <ul className="divide-y divide-[#F3EFF7]">{items.map((entry) => {
+              const meta = typeMeta[entry.entry_type]
+              const level = entry.entry_type === "EXPENSE" && entry.necessity ? necessityMeta[entry.necessity] : null
+              return <li key={entry.id} className={`flex items-center gap-2 px-4 py-3 sm:gap-3 sm:px-5 ${editingId === entry.id ? "bg-[#FFF8FB]" : ""}`}>
+                <div className="min-w-0 flex-1"><p className="break-words font-medium text-[#2F3660]">{entry.place}</p><span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[0.7rem] font-semibold ${level ? level.chip : meta.chip}`}>{level ? level.label : meta.label}</span></div>
+                <p className={`shrink-0 text-right font-bold tabular-nums ${meta.amount}`}>{meta.sign}{won(entry.amount)}</p>
+                <div className="flex shrink-0 gap-0.5"><Button type="button" size="icon" variant="ghost" aria-label={`${entry.place} 수정`} onClick={() => startEdit(entry)} className="size-8 text-[#5A6185]"><Pencil className="size-4" /></Button><AlertDialog><AlertDialogTrigger asChild><Button type="button" size="icon" variant="ghost" aria-label={`${entry.place} 삭제`} className="size-8 text-[#C06A84]"><Trash2 className="size-4" /></Button></AlertDialogTrigger><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>이 기록을 삭제할까요?</AlertDialogTitle><AlertDialogDescription>{entry.place} · {won(entry.amount)} 기록이 삭제되며 되돌릴 수 없습니다.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>취소</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => void remove(entry.id)}>삭제</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog></div>
+              </li>
+            })}</ul>
+          </li>)}</ul>}
+        </section>
+      </div>
+    </div>
+  </section>
+}

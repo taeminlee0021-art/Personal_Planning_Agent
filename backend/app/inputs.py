@@ -67,6 +67,22 @@ class GratitudeEntryInput(Model):
     content: str = Field(min_length=1, max_length=2000)
 
 
+class LedgerEntryInput(Model):
+    entry_date: date | None = None
+    entry_type: Literal["EXPENSE", "INCOME", "SAVING"]
+    place: str = Field(min_length=1, max_length=120)
+    amount: int = Field(gt=0, le=1_000_000_000, strict=True)
+    necessity: Literal["ESSENTIAL", "FLEXIBLE", "AVOIDABLE"] | None = None
+
+    @model_validator(mode="after")
+    def necessity_matches_type(self):
+        if self.entry_type == "EXPENSE" and self.necessity is None:
+            raise ValueError("Expense needs a necessity level")
+        if self.entry_type != "EXPENSE" and self.necessity is not None:
+            raise ValueError("Only an expense uses a necessity level")
+        return self
+
+
 PHOTO_DATA_URL = re.compile(r"^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$")
 MAX_PHOTO_DATA_LENGTH = 600_000  # ~440 KB of image bytes after browser resizing
 

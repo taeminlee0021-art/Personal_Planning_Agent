@@ -250,6 +250,27 @@ export interface GratitudeEntry {
 
 export type GratitudeDraft = Pick<GratitudeEntry, "entry_date" | "content">
 
+export type LedgerEntryType = "EXPENSE" | "INCOME" | "SAVING"
+export type LedgerNecessity = "ESSENTIAL" | "FLEXIBLE" | "AVOIDABLE"
+
+export interface LedgerEntry {
+  id: number
+  entry_date: string
+  entry_type: LedgerEntryType
+  place: string
+  amount: number
+  necessity: LedgerNecessity | null
+  created_at: string
+  updated_at: string
+}
+
+export type LedgerDraft = Pick<LedgerEntry, "entry_date" | "entry_type" | "place" | "amount" | "necessity">
+
+export interface LedgerSettings {
+  start_date: string
+  active: boolean
+}
+
 export interface Photo {
   id: number
   caption: string

@@ -1,4 +1,4 @@
-import type { ActionSelection, AgentResponse, BodySettings, DietReview, FixedSchedule, FoodNutrition, MealDraft, MealEntry, PendingAction, Photo, PhotoDraft, Plan, Preferences, RecurringTask, RecurringTaskDraft, ScheduleDraft, Task, TaskDraft, TodayItem, WeightRecord, WorkoutSession, WorkoutSessionDraft, WorkoutSettings, WorkoutWeek, GratitudeEntry, GratitudeDraft } from "@/lib/types"
+import type { ActionSelection, AgentResponse, BodySettings, DietReview, FixedSchedule, FoodNutrition, MealDraft, MealEntry, PendingAction, Photo, PhotoDraft, Plan, Preferences, RecurringTask, RecurringTaskDraft, ScheduleDraft, Task, TaskDraft, TodayItem, WeightRecord, WorkoutSession, WorkoutSessionDraft, WorkoutSettings, WorkoutWeek, GratitudeEntry, GratitudeDraft, LedgerDraft, LedgerEntry, LedgerSettings } from "@/lib/types"
 
 export class ApiError extends Error {
   constructor(message: string, public status: number) {
@@ -60,6 +60,13 @@ export const api = {
   createGratitudeEntry: (value: GratitudeDraft) => request<GratitudeEntry>("/gratitude", { method: "POST", body: JSON.stringify(value) }),
   updateGratitudeEntry: (id: number, value: GratitudeDraft) => request<GratitudeEntry>(`/gratitude/${id}`, { method: "PUT", body: JSON.stringify(value) }),
   deleteGratitudeEntry: (id: number) => request<void>(`/gratitude/${id}`, { method: "DELETE" }),
+  ledgerSettings: () => request<LedgerSettings>("/ledger/settings"),
+  ledgerEntries: () => request<LedgerEntry[]>("/ledger"),
+  createLedgerEntry: (value: LedgerDraft) => request<LedgerEntry>("/ledger", { method: "POST", body: JSON.stringify(value) }),
+  updateLedgerEntry: (id: number, value: LedgerDraft) => request<LedgerEntry>(`/ledger/${id}`, { method: "PUT", body: JSON.stringify(value) }),
+  deleteLedgerEntry: (id: number) => request<void>(`/ledger/${id}`, { method: "DELETE" }),
+  setDietTodayStatus: (completed: boolean) => request<TodayItem>("/body/meals/today/status", { method: "PUT", body: JSON.stringify({ completed }) }),
+  setLedgerTodayStatus: (completed: boolean) => request<TodayItem>("/ledger/today/status", { method: "PUT", body: JSON.stringify({ completed }) }),
   photos: () => request<Photo[]>("/photos"),
   createPhoto: (value: PhotoDraft) => request<Photo>("/photos", { method: "POST", body: JSON.stringify(value) }),
   updatePhoto: (id: number, caption: string) => request<Photo>(`/photos/${id}`, { method: "PUT", body: JSON.stringify({ caption }) }),

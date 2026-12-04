@@ -240,6 +240,25 @@ gratitude_entries = Table(
     sqlite_autoincrement=True,
 )
 
+ledger_entries = Table(
+    "ledger_entries", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("entry_date", Date, nullable=False, index=True),
+    Column("entry_type", String(10), nullable=False),
+    Column("place", String(120), nullable=False),
+    # Whole Korean won; no fractional currency unit is needed.
+    Column("amount", Integer, nullable=False),
+    # How necessary an expense was; always NULL for income and savings.
+    Column("necessity", String(12)),
+    Column("created_at", UTCDateTime(), nullable=False),
+    Column("updated_at", UTCDateTime(), nullable=False),
+    # SAVING is money set aside (savings or investments): neither spent nor earned.
+    CheckConstraint("entry_type IN ('EXPENSE', 'INCOME', 'SAVING')"),
+    CheckConstraint("amount > 0 AND amount <= 1000000000"),
+    CheckConstraint("necessity IS NULL OR necessity IN ('ESSENTIAL', 'FLEXIBLE', 'AVOIDABLE')"),
+    sqlite_autoincrement=True,
+)
+
 photos = Table(
     "photos", metadata,
     Column("id", Integer, primary_key=True),

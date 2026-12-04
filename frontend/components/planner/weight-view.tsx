@@ -1,9 +1,9 @@
 "use client"
 
 import { FormEvent, useMemo, useState } from "react"
-import { Activity, CalendarDays, Dumbbell, Flame, LoaderCircle, Ruler, Save, Scale, Sparkles, Trash2, Utensils } from "lucide-react"
+import { Activity, CalendarDays, Check, Dumbbell, Flame, LoaderCircle, Ruler, Save, Scale, Sparkles, Trash2, Undo2, Utensils } from "lucide-react"
 import { CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts"
-import type { BodySettings, DietReview, FoodNutrition, MealDraft, MealEntry, MealType, WeightRecord, WorkoutSessionDraft, WorkoutSettings, WorkoutWeek } from "@/lib/types"
+import type { BodySettings, DietReview, FoodNutrition, MealDraft, MealEntry, MealType, TodayItem, WeightRecord, WorkoutSessionDraft, WorkoutSettings, WorkoutWeek } from "@/lib/types"
 import { WorkoutPanel } from "@/components/planner/workout-panel"
 import { dateKey, formatDate } from "@/components/planner/helpers"
 import { Badge } from "@/components/ui/badge"
@@ -33,7 +33,7 @@ function nutrition(value: number | null, unit: string) {
 
 export type HealthTab = "workout" | "diet" | "weight"
 
-export function WeightView({ loading, tab, onTabChange, settings, records, meals, foods, review, workoutWeek, workoutSettings, saveWeight, saveHeight, saveTargets, saveMeal, removeMeal, analyzeDiet, saveWorkout, addWorkout, removeWorkout, planWorkouts, saveWorkoutSettings }: {
+export function WeightView({ loading, tab, onTabChange, settings, records, meals, foods, review, workoutWeek, workoutSettings, saveWeight, saveHeight, saveTargets, saveMeal, removeMeal, analyzeDiet, dietPrompt, setDietDone, saveWorkout, addWorkout, removeWorkout, planWorkouts, saveWorkoutSettings }: {
   tab: HealthTab
   onTabChange: (tab: HealthTab) => void
   workoutWeek: WorkoutWeek | null
@@ -55,6 +55,8 @@ export function WeightView({ loading, tab, onTabChange, settings, records, meals
   saveMeal: (meal: MealDraft) => Promise<void>
   removeMeal: (id: number) => Promise<void>
   analyzeDiet: () => Promise<void>
+  dietPrompt: TodayItem | undefined
+  setDietDone: (completed: boolean) => Promise<void>
 }) {
   const [weight, setWeight] = useState("")
   const [measuredOn, setMeasuredOn] = useState(() => dateKey(new Date()))
@@ -64,6 +66,7 @@ export function WeightView({ loading, tab, onTabChange, settings, records, meals
   const [meal, setMeal] = useState<MealDraft>(emptyMeal)
   const [saving, setSaving] = useState(false)
   const [analyzing, setAnalyzing] = useState(false)
+  const [settling, setSettling] = useState(false)
 
   const latest = records.at(-1)
   const bmi = latest ? latest.weight_kg / ((settings.height_cm / 100) ** 2) : null
@@ -144,6 +147,12 @@ export function WeightView({ loading, tab, onTabChange, settings, records, meals
     setAnalyzing(true); try { await analyzeDiet() } finally { setAnalyzing(false) }
   }
 
+  const dietDone = dietPrompt?.status === "COMPLETED"
+  const todayMealCount = meals.filter((item) => item.eaten_on === todayKey).length
+  async function settleDiet(completed: boolean) {
+    setSettling(true); try { await setDietDone(completed) } finally { setSettling(false) }
+  }
+
   if (loading) return <LoadingCards />
 
   return <section aria-labelledby="health-heading">
@@ -161,6 +170,7 @@ export function WeightView({ loading, tab, onTabChange, settings, records, meals
         </div>
 
         <div className="grid gap-5 lg:grid-cols-[minmax(300px,0.75fr)_minmax(0,1.25fr)]">
+          <div className="grid h-fit gap-5">
           <form onSubmit={submitMeal} className="rounded-[1.3rem] border bg-white p-5 sm:p-6">
             <h3 className="flex items-center gap-2 font-bold text-[#2F3660]"><Utensils className="size-5 text-[#E85D8E]" />먹은 음식 입력</h3>
             <div className="mt-5 grid grid-cols-2 gap-3"><label className="grid gap-1.5 text-sm font-medium">날짜<Input required type="date" value={meal.eaten_on} onChange={(e) => setMeal({ ...meal, eaten_on: e.target.value })} /></label><label className="grid gap-1.5 text-sm font-medium">구분<select value={meal.meal_type} onChange={(e) => setMeal({ ...meal, meal_type: e.target.value as MealType })} className="h-9 rounded-md border bg-transparent px-3 text-sm">{Object.entries(mealLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label></div>
@@ -169,6 +179,15 @@ export function WeightView({ loading, tab, onTabChange, settings, records, meals
             <div className="mt-4 grid grid-cols-2 gap-3"><label className="grid gap-1.5 text-sm font-medium">칼로리 (선택)<Input type="number" min={0} max={5000} step="0.1" inputMode="decimal" placeholder="모르면 비워두기" value={meal.calories_kcal ?? ""} onChange={(e) => setMeal({ ...meal, calories_kcal: e.target.value === "" ? null : Number(e.target.value) })} /></label><label className="grid gap-1.5 text-sm font-medium">단백질 g (선택)<Input type="number" min={0} max={500} step="0.1" inputMode="decimal" placeholder="모르면 비워두기" value={meal.protein_g ?? ""} onChange={(e) => setMeal({ ...meal, protein_g: e.target.value === "" ? null : Number(e.target.value) })} /></label></div>
             <Button type="submit" disabled={saving || !meal.food_name.trim()} className="mt-5 h-11 w-full bg-[#2B3561] hover:bg-[#3A4578]"><Save />{saving ? "저장 중" : "식단 기록"}</Button>
           </form>
+          {dietPrompt && <section aria-labelledby="diet-done-heading" className={`rounded-[1.3rem] border p-5 ${dietDone ? "border-[#CFE3D6] bg-[#F1F8F3]" : "border-[#F0D3E0] bg-[#FFF2F7]"}`}>
+            <h3 id="diet-done-heading" className="font-bold text-[#2F3660]">{dietDone ? "오늘 식단 기록 완료" : "오늘 먹은 것을 다 적었나요?"}</h3>
+            <p className="mt-1 text-sm text-[#5A6185]">오늘 기록 {todayMealCount}건 · 단백질 {Math.round(todayProtein)} g</p>
+            <p className="mt-1 text-xs text-[#8A8FA8]">{dietDone ? "오늘 체크리스트의 ‘식단 기록’이 완료로 표시됐습니다." : "기록 완료를 누르면 오늘 체크리스트의 ‘식단 기록’이 완료됩니다."}</p>
+            {dietDone
+              ? <Button type="button" variant="ghost" size="sm" disabled={settling} onClick={() => void settleDiet(false)} className="mt-3 text-[#5A6185]"><Undo2 />완료 취소</Button>
+              : <Button type="button" disabled={settling} onClick={() => void settleDiet(true)} className="mt-3 h-11 w-full rounded-xl bg-[#E85D8E] text-white hover:bg-[#D94C7E]"><Check />{settling ? "처리 중" : "기록 완료"}</Button>}
+          </section>}
+          </div>
 
           <section className="rounded-[1.3rem] border bg-white p-4 sm:p-6"><div className="flex items-center justify-between gap-3"><div><h3 className="font-bold text-[#2F3660]">이번 주 식사</h3><p className="mt-1 text-sm text-[#8A8FA8]">같은 음식은 다음 입력부터 영양값이 자동 완성됩니다.</p></div></div>
             {grouped.length ? <div className="mt-4 space-y-5">{grouped.map(([day, entries]) => <div key={day}><p className="mb-2 text-sm font-bold text-[#5A6185]">{formatDate(`${day}T12:00:00+09:00`, { month: "long", day: "numeric", weekday: "short" })}</p><ProteinBar value={proteinByDay[day] ?? 0} target={target} /><div className="space-y-2">{entries!.map((item) => <article key={item.id} className="flex items-start gap-3 rounded-xl bg-[#FBF9FC] p-3"><Badge variant="secondary" className="mt-0.5 shrink-0">{mealLabels[item.meal_type]}</Badge><div className="min-w-0 flex-1"><p className="font-medium break-words">{item.food_name}</p><p className="mt-1 text-xs text-[#8A8FA8]">{nutrition(item.calories_kcal, " kcal")} · 단백질 {nutrition(item.protein_g, "g")}{item.nutrition_source === "GPT" || item.nutrition_source === "MIXED" ? " · GPT 추정" : ""}</p></div><Button type="button" size="icon" variant="ghost" aria-label={`${item.food_name} 삭제`} onClick={() => void removeMeal(item.id)} className="size-9 shrink-0 text-[#C06A84]"><Trash2 /></Button></article>)}</div></div>)}</div> : <div className="mt-4 rounded-xl border border-dashed px-4 py-10 text-center text-sm text-[#8A8FA8]">이번 주 식사 기록이 없습니다.</div>}

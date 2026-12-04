@@ -1,10 +1,11 @@
 """Transactional application services. Agent reads never perform plan writes."""
+import os
 from calendar import monthrange
 from datetime import date, datetime, time, timedelta
 
 from app import database as db
 from app.errors import ConflictError
-from app.inputs import BodySettingsInput, ManualPlanInput, MealEntryInput, RecurringTaskInput, ScheduleInput, TodayItemInput, WeightRecordInput, WorkoutSessionInput, WorkoutSettingsInput, GratitudeEntryInput, PhotoInput, PhotoCaptionInput
+from app.inputs import BodySettingsInput, ManualPlanInput, MealEntryInput, RecurringTaskInput, ScheduleInput, TodayItemInput, WeightRecordInput, WorkoutSessionInput, WorkoutSettingsInput, GratitudeEntryInput, LedgerEntryInput, PhotoInput, PhotoCaptionInput
 from app.diet import DietAnalysis
 from app.workout import MUSCLE_GROUP_LABELS, WorkoutPlan
 from app.models import Proposal, Task
@@ -15,6 +16,27 @@ from app.services import PlanningSnapshot
 GRATITUDE_PROMPT = "감사일기 쓰기"
 # Tests for unrelated Today behavior switch the daily nudge off (see conftest).
 DAILY_GRATITUDE_PROMPT = True
+
+LEDGER_PROMPT = "가계부 쓰기"
+DAILY_LEDGER_PROMPT = True
+# The household ledger opens on the owner's 2026-12-25 payday. The optional
+# LEDGER_START_DATE environment variable (ISO date) moves that day, for example
+# to preview the feature locally before it opens.
+DEFAULT_LEDGER_START_DATE = date(2026, 12, 25)
+
+
+def ledger_start_date():
+    raw = os.getenv("LEDGER_START_DATE", "").strip()
+    try:
+        return date.fromisoformat(raw) if raw else DEFAULT_LEDGER_START_DATE
+    except ValueError:
+        return DEFAULT_LEDGER_START_DATE
+
+
+# Daily nudge to log meals; like the ledger it is settled only by an explicit
+# "기록 완료" on the diet tab, because one saved meal does not finish a day.
+DIET_LOG_PROMPT = "식단 기록"
+DAILY_DIET_PROMPT = True
 
 
 def json_row(row):
@@ -220,6 +242,11 @@ class DatabasePlanningService:
         # Protected prompts (no rule row): a daily gratitude nudge plus Sunday reviews.
         prompt_specs = ([(GRATITUDE_PROMPT, self._has_gratitude_entry(repository, item_date))]
                         if DAILY_GRATITUDE_PROMPT else [])
+        if DAILY_LEDGER_PROMPT and item_date >= ledger_start_date():
+            # Never auto-completed: only "작성 완료" on the ledger page settles it.
+            prompt_specs.append((LEDGER_PROMPT, False))
+        if DAILY_DIET_PROMPT:
+            prompt_specs.append((DIET_LOG_PROMPT, False))
         if item_date.weekday() == 6:
             prompt_specs += [
                 ("주간 식단 평가", bool(repository.list(
@@ -894,6 +921,69 @@ class DatabasePlanningService:
             row = repository.get(db.gratitude_entries, identifier)
             repository.delete(db.gratitude_entries, identifier)
             self._sync_gratitude_prompt(repository, row["entry_date"])
+
+    def get_ledger_settings(self):
+        start = ledger_start_date()
+        return {"start_date": start.isoformat(), "active": self.current_time().date() >= start}
+
+    def list_ledger_entries(self):
+        with self.database.transaction() as repository:
+            rows = repository.list(db.ledger_entries)
+            return [json_row(row) for row in sorted(
+                rows, key=lambda item: (item["entry_date"], item["id"]), reverse=True)]
+
+    def save_ledger_entry(self, value: LedgerEntryInput, identifier=None):
+        value = LedgerEntryInput.model_validate(value.model_dump())
+        now = self.current_time()
+        with self.database.transaction(write=True) as repository:
+            existing = repository.get(db.ledger_entries, identifier) if identifier is not None else None
+            values = {
+                "entry_date": value.entry_date or (existing["entry_date"] if existing else now.date()),
+                "entry_type": value.entry_type,
+                "place": value.place,
+                "amount": value.amount,
+                "necessity": value.necessity,
+                "created_at": existing["created_at"] if existing else now,
+                "updated_at": now,
+            }
+            row = (repository.update(db.ledger_entries, identifier, values) if existing
+                   else repository.insert(db.ledger_entries, values))
+            return json_row(row)
+
+    def delete_ledger_entry(self, identifier):
+        with self.database.transaction(write=True) as repository:
+            repository.get(db.ledger_entries, identifier)
+            repository.delete(db.ledger_entries, identifier)
+
+    def _set_today_prompt_status(self, title, completed: bool):
+        """Settle or reopen one of today's protected prompts from its own page."""
+        now = self.current_time()
+        with self.database.transaction(write=True) as repository:
+            self._materialize_today_items(repository, now.date())
+            prompts = repository.list(
+                db.today_items,
+                db.today_items.c.item_date == now.date(),
+                db.today_items.c.source == "RECURRING",
+                db.today_items.c.recurrence_id.is_(None),
+                db.today_items.c.title == title)
+            if not prompts:
+                raise ConflictError(f"오늘의 ‘{title}’ 항목이 없습니다.")
+            row = repository.update(db.today_items, prompts[0]["id"], {
+                "status": "COMPLETED" if completed else "TODO",
+                "completion_count": 1 if completed else 0,
+                "updated_at": now,
+            })
+            return today_json_row(row)
+
+    def set_ledger_today_status(self, completed: bool):
+        """The ledger page's explicit "작성 완료" settles today's checklist prompt."""
+        if self.current_time().date() < ledger_start_date():
+            raise ConflictError("가계부는 아직 시작 전입니다.")
+        return self._set_today_prompt_status(LEDGER_PROMPT, completed)
+
+    def set_diet_today_status(self, completed: bool):
+        """The diet tab's explicit "기록 완료" settles today's meal-log prompt."""
+        return self._set_today_prompt_status(DIET_LOG_PROMPT, completed)
 
     MAX_PHOTOS = 10
 

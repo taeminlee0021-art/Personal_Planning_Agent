@@ -6,9 +6,10 @@ from app.api.schemas import (
     AgentMessage, AgentResponse, BodySettingsResponse, DietReviewResponse, EmptyDecision, ErrorResponse, FoodNutritionResponse, MealEntryResponse, PlanResponse, PlanStatusUpdate, PreferencesResponse,
     RecurringTaskResponse, ScheduleResponse, ScheduleStatusUpdate, TaskCreate, TaskUpdate, TodayItemResponse,
     TodayItemsReorder, TodayItemUpdate, WeightRecordResponse, WorkoutSessionResponse, WorkoutSettingsResponse, WorkoutWeekResponse, GratitudeEntryResponse, PhotoResponse,
+    TodayPromptStatusUpdate, LedgerEntryResponse, LedgerSettingsResponse,
 )
 from app.actions import ActionResponse, ActionService, ApprovalSelection
-from app.inputs import BodySettingsInput, MealEntryInput, RecurringTaskInput, ScheduleInput, TodayItemInput, WeightRecordInput, WorkoutSessionInput, WorkoutSettingsInput, GratitudeEntryInput, PhotoInput, PhotoCaptionInput, PhotosReorderInput
+from app.inputs import BodySettingsInput, MealEntryInput, RecurringTaskInput, ScheduleInput, TodayItemInput, WeightRecordInput, WorkoutSessionInput, WorkoutSettingsInput, GratitudeEntryInput, LedgerEntryInput, PhotoInput, PhotoCaptionInput, PhotosReorderInput
 from app.models import Task
 from app.planning import Preferences
 from app.storage_service import DatabasePlanningService
@@ -175,6 +176,12 @@ def create_meal_entry(value: MealEntryInput, service: Service):
     return service.save_meal_entry(value)
 
 
+@router.put("/body/meals/today/status", response_model=TodayItemResponse, tags=["Body"])
+def update_diet_today_status(value: TodayPromptStatusUpdate, service: Service):
+    """Mark today's "식단 기록" checklist item finished or reopen it."""
+    return service.set_diet_today_status(value.completed)
+
+
 @router.put("/body/meals/{identifier}", response_model=MealEntryResponse, tags=["Body"])
 def update_meal_entry(identifier: Identifier, value: MealEntryInput, service: Service):
     return service.save_meal_entry(value, identifier)
@@ -259,6 +266,39 @@ def update_gratitude_entry(identifier: Identifier, value: GratitudeEntryInput, s
 @router.delete("/gratitude/{identifier}", status_code=204, tags=["Gratitude"])
 def delete_gratitude_entry(identifier: Identifier, service: Service):
     service.delete_gratitude_entry(identifier)
+    return Response(status_code=204)
+
+
+@router.get("/ledger/settings", response_model=LedgerSettingsResponse, tags=["Ledger"])
+def ledger_settings(service: Service):
+    """The ledger stays hidden until its start date in Asia/Seoul time."""
+    return service.get_ledger_settings()
+
+
+@router.get("/ledger", response_model=list[LedgerEntryResponse], tags=["Ledger"])
+def ledger_entries(service: Service):
+    return service.list_ledger_entries()
+
+
+@router.post("/ledger", response_model=LedgerEntryResponse, status_code=201, tags=["Ledger"])
+def create_ledger_entry(value: LedgerEntryInput, service: Service):
+    return service.save_ledger_entry(value)
+
+
+@router.put("/ledger/today/status", response_model=TodayItemResponse, tags=["Ledger"])
+def update_ledger_today_status(value: TodayPromptStatusUpdate, service: Service):
+    """Mark today's "가계부 쓰기" checklist item finished or reopen it."""
+    return service.set_ledger_today_status(value.completed)
+
+
+@router.put("/ledger/{identifier}", response_model=LedgerEntryResponse, tags=["Ledger"])
+def update_ledger_entry(identifier: Identifier, value: LedgerEntryInput, service: Service):
+    return service.save_ledger_entry(value, identifier)
+
+
+@router.delete("/ledger/{identifier}", status_code=204, tags=["Ledger"])
+def delete_ledger_entry(identifier: Identifier, service: Service):
+    service.delete_ledger_entry(identifier)
     return Response(status_code=204)
 
 
