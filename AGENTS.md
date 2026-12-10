@@ -2147,3 +2147,14 @@ statements that the responsive frontend is absent. Phase 7 has not been started.
   `/api/body/injections` in OpenAPI, then the owner runs the Worker deploy from
   PowerShell. That single Worker deploy also ships the ledger page, the diet
   "기록 완료" card and the gratitude fix from the earlier release.
+- Deployment (2026-12-10): GitHub main `170542f`. Render did not start by
+  itself; a manual "Deploy latest commit" on `personal-planning-agent-api-64ij`
+  went Live at 19:02 KST (`/health` 200, OpenAPI lists the asset and injection
+  endpoints, 50 `/api` paths, unauthenticated calls return 401). The owner then
+  ran the Worker deploy from PowerShell: version `3c22298b` is live with the
+  APP_INTERNAL_TOKEN secret retained and `/`, `/api/health`,
+  `/api/ledger/assets`, `/api/body/injections` still 302 to Access without
+  login. This Worker version is also the first to carry the 2026-12-04 release
+  (ledger page, diet "기록 완료" card, gratitude checklist fix). The ChatGPT
+  Sites frontend still needs the owner's Codex publish from main. Not yet
+  confirmed by the owner in the live app.
