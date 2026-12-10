@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import AwareDatetime, Field, field_validator, model_validator
 from app.actions import Review
-from app.inputs import BodySettingsInput, MealEntryInput, RecurringTaskInput, ScheduleInput, TodayItemInput, WeightRecordInput, WorkoutSessionInput, WorkoutSettingsInput, GratitudeEntryInput, LedgerEntryInput
+from app.inputs import BodySettingsInput, MealEntryInput, RecurringTaskInput, ScheduleInput, TodayItemInput, WeightRecordInput, WorkoutSessionInput, WorkoutSettingsInput, GratitudeEntryInput, LedgerEntryInput, AssetSnapshotInput
 from app.models import Model, TaskFields
 from app.planning import Preferences
 
@@ -187,6 +187,27 @@ class LedgerSettingsResponse(Model):
 
 class TodayPromptStatusUpdate(Model):
     completed: bool = Field(strict=True)
+
+
+class AssetSnapshotResponse(AssetSnapshotInput):
+    id: int
+    created_at: AwareDatetime
+    updated_at: AwareDatetime
+
+
+class InjectionRecordResponse(Model):
+    id: int
+    injected_on: date
+    # Days since the previous injection; null for the first record.
+    gap_days: int | None
+
+
+class InjectionStateResponse(Model):
+    records: list[InjectionRecordResponse]
+    interval_days: int
+    next_due_date: date | None
+    postponed_weeks: int
+    upcoming_dates: list[date]
 
 
 class PhotoResponse(Model):

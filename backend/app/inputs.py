@@ -83,6 +83,20 @@ class LedgerEntryInput(Model):
         return self
 
 
+class AssetSnapshotInput(Model):
+    snapshot_date: date
+    amount: int = Field(ge=0, le=1_000_000_000_000, strict=True)
+
+
+class InjectionRecordInput(Model):
+    injected_on: date | None = None
+
+
+class InjectionShiftInput(Model):
+    # +1 postpones the next injection by a week, -1 takes one postponement back.
+    weeks: Literal[1, -1]
+
+
 PHOTO_DATA_URL = re.compile(r"^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$")
 MAX_PHOTO_DATA_LENGTH = 600_000  # ~440 KB of image bytes after browser resizing
 

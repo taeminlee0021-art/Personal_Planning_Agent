@@ -1,17 +1,18 @@
 "use client"
 
 import { FormEvent, useMemo, useRef, useState } from "react"
-import { Check, ChevronLeft, ChevronRight, Pencil, PiggyBank, Plus, Save, Trash2, Undo2, Wallet, X } from "lucide-react"
-import type { LedgerDraft, LedgerEntry, LedgerEntryType, LedgerNecessity, TodayItem } from "@/lib/types"
-import { dateKey, formatDate } from "@/components/planner/helpers"
+import { ChartLine, Check, ChevronLeft, ChevronRight, Landmark, Pencil, PiggyBank, Plus, Save, Trash2, Undo2, Wallet, X } from "lucide-react"
+import type { AssetSnapshot, LedgerDraft, LedgerEntry, LedgerEntryType, LedgerNecessity, TodayItem } from "@/lib/types"
+import { dateKey } from "@/components/planner/helpers"
+import { LedgerCharts } from "@/components/planner/ledger-charts"
+import { PAY_DAY, cycleEnd, cycleStart, dayLabel, won } from "@/components/planner/ledger-utils"
 import { LoadingCards } from "@/components/planner/shared"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 
-// Summaries follow the pay cycle: each period starts on payday and ends the day before the next one.
-const PAY_DAY = 25
 const MAX_AMOUNT = 1_000_000_000
+const MAX_ASSET = 1_000_000_000_000
 
 const typeOrder: LedgerEntryType[] = ["EXPENSE", "INCOME", "SAVING"]
 // "sign" is what the amount shows in the list; savings are set aside rather than spent, so they carry none.
@@ -28,31 +29,20 @@ const necessityMeta: Record<LedgerNecessity, { label: string; hint: string; chip
   AVOIDABLE: { label: "안 써도 됐음", hint: "없어도 괜찮았던 돈", chip: "bg-[#FFD0E1] text-[#C0456B]", bar: "bg-[#F48FB1]", selected: "border-[#F48FB1] bg-[#FFEEF4]" },
 }
 
-const won = (value: number) => `${new Intl.NumberFormat("ko-KR").format(value)}원`
-const dayLabel = (day: string, options: Intl.DateTimeFormatOptions) => formatDate(`${day}T12:00:00+09:00`, options)
 const sumOf = (items: LedgerEntry[], type: LedgerEntryType) => items.reduce((sum, entry) => entry.entry_type === type ? sum + entry.amount : sum, 0)
+const formatDigits = (digits: string) => digits ? new Intl.NumberFormat("ko-KR").format(Number(digits)) : ""
 
-function cycleStart(day: string, offset: number) {
-  const [year, month, date] = day.split("-").map(Number)
-  const index = year * 12 + (month - 1) + (date >= PAY_DAY ? 0 : -1) + offset
-  return `${Math.floor(index / 12)}-${String(index % 12 + 1).padStart(2, "0")}-${PAY_DAY}`
-}
-
-function cycleEnd(start: string) {
-  const [year, month] = start.split("-").map(Number)
-  const next = new Date(Date.UTC(year, month, PAY_DAY))
-  next.setUTCDate(next.getUTCDate() - 1)
-  return next.toISOString().slice(0, 10)
-}
-
-export function LedgerView({ loading, entries, todayPrompt, addEntry, editEntry, removeEntry, setTodayDone }: {
+export function LedgerView({ loading, entries, assets, todayPrompt, addEntry, editEntry, removeEntry, setTodayDone, saveAsset, removeAsset }: {
   loading: boolean
   entries: LedgerEntry[]
+  assets: AssetSnapshot[]
   todayPrompt: TodayItem | undefined
   addEntry: (value: LedgerDraft) => Promise<void>
   editEntry: (id: number, value: LedgerDraft) => Promise<void>
   removeEntry: (id: number) => Promise<void>
   setTodayDone: (completed: boolean) => Promise<void>
+  saveAsset: (day: string, amount: number) => Promise<void>
+  removeAsset: (id: number) => Promise<void>
 }) {
   const today = dateKey(new Date())
   const formRef = useRef<HTMLFormElement>(null)
@@ -66,6 +56,7 @@ export function LedgerView({ loading, entries, todayPrompt, addEntry, editEntry,
   const [saving, setSaving] = useState(false)
   const [settling, setSettling] = useState(false)
   const [offset, setOffset] = useState(0)
+  const [showCharts, setShowCharts] = useState(false)
 
   const amount = Number(amountDigits || 0)
   const canSave = place.trim().length > 0 && amount > 0 && amount <= MAX_AMOUNT && (entryType !== "EXPENSE" || necessity !== null)
@@ -93,6 +84,9 @@ export function LedgerView({ loading, entries, todayPrompt, addEntry, editEntry,
   // Money still on hand: what came in, minus what was spent and what was set aside.
   const balance = summary.income - summary.expense - summary.saving
   const savingRate = summary.income ? Math.round(summary.saving / summary.income * 100) : 0
+  // The payday total belongs to the first day of the cycle being shown.
+  const cycleAsset = assets.find((item) => item.snapshot_date === start)
+  const previousAsset = assets.filter((item) => item.snapshot_date < start).at(-1)
 
   function resetForm() { setPlace(""); setAmountDigits(""); setNecessity(null); setEditingId(null) }
 
@@ -130,7 +124,12 @@ export function LedgerView({ loading, entries, todayPrompt, addEntry, editEntry,
   const tileAmount = "whitespace-nowrap text-lg font-bold tabular-nums sm:mt-1"
 
   return <section aria-labelledby="ledger-heading">
-    <div className="mb-6"><p className="mb-1 text-sm font-semibold text-[#E85D8E]">LEDGER</p><h2 id="ledger-heading" className="font-display text-xl text-[#2B3561] md:text-2xl">돈이 어디로 가는지 적어봐요</h2><p className="mt-2 text-sm text-[#8A8FA8]">쓴 돈마다 꼭 필요했는지 표시하면, 돈이 모이지 않는 이유가 보입니다.</p></div>
+    <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
+      <div><p className="mb-1 text-sm font-semibold text-[#E85D8E]">LEDGER</p><h2 id="ledger-heading" className="font-display text-xl text-[#2B3561] md:text-2xl">돈이 어디로 가는지 적어봐요</h2><p className="mt-2 text-sm text-[#8A8FA8]">쓴 돈마다 꼭 필요했는지 표시하면, 돈이 모이지 않는 이유가 보입니다.</p></div>
+      <Button type="button" variant={showCharts ? "default" : "outline"} aria-pressed={showCharts} onClick={() => setShowCharts(!showCharts)} className={`h-10 rounded-full ${showCharts ? "bg-[#2B3561] hover:bg-[#3A4578]" : ""}`}><ChartLine />{showCharts ? "그래프 닫기" : "그래프로 보기"}</Button>
+    </div>
+
+    {showCharts && <LedgerCharts assets={assets} entries={entries} today={today} />}
 
     <div className="grid gap-6 lg:grid-cols-[minmax(300px,0.8fr)_minmax(0,1.2fr)]">
       <div className="grid h-fit gap-4">
@@ -143,7 +142,7 @@ export function LedgerView({ loading, entries, todayPrompt, addEntry, editEntry,
 
           <label className="mt-4 grid gap-1.5 text-sm font-medium">날짜<Input required type="date" max={today} value={entryDate} onChange={(event) => setEntryDate(event.target.value)} className="h-11" /></label>
           <label className="mt-4 grid gap-1.5 text-sm font-medium">{typeMeta[entryType].placeLabel}<Input required autoComplete="off" maxLength={120} value={place} onChange={(event) => setPlace(event.target.value)} placeholder={typeMeta[entryType].placeholder} className="h-11 text-base" /></label>
-          <label className="mt-4 grid gap-1.5 text-sm font-medium">금액<span className="relative"><Input required inputMode="numeric" autoComplete="off" value={amountDigits ? new Intl.NumberFormat("ko-KR").format(amount) : ""} onChange={(event) => setAmountDigits(event.target.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, 10))} placeholder="0" className="h-11 pr-9 text-right text-base tabular-nums" /><span className="pointer-events-none absolute inset-y-0 right-3 grid place-items-center text-sm text-[#8A8FA8]">원</span></span></label>
+          <label className="mt-4 grid gap-1.5 text-sm font-medium">금액<span className="relative"><Input required inputMode="numeric" autoComplete="off" value={formatDigits(amountDigits)} onChange={(event) => setAmountDigits(event.target.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, 10))} placeholder="0" className="h-11 pr-9 text-right text-base tabular-nums" /><span className="pointer-events-none absolute inset-y-0 right-3 grid place-items-center text-sm text-[#8A8FA8]">원</span></span></label>
           {amount > MAX_AMOUNT && <p role="alert" className="mt-1 text-xs text-[#C0456B]">금액은 10억 원 이하로 입력해 주세요.</p>}
 
           {entryType === "EXPENSE" && <fieldset className="mt-4">
@@ -190,6 +189,8 @@ export function LedgerView({ loading, entries, todayPrompt, addEntry, editEntry,
           </div>
           <p className="mt-2 text-xs text-[#8A8FA8]">남은 돈 = 수입 − 지출 − 저축·투자{summary.income > 0 && ` · 수입의 ${savingRate}%를 저축·투자했습니다`}</p>
 
+          <AssetCard key={`${start}:${cycleAsset?.amount ?? "none"}`} day={start} current={cycleAsset} previous={previousAsset} saveAsset={saveAsset} removeAsset={removeAsset} />
+
           <div className="mt-5 border-t border-[#EFE9F4] pt-4">
             <h3 className="text-sm font-bold text-[#2F3660]">지출은 얼마나 꼭 필요했나요</h3>
             {summary.expense === 0 ? <p className="mt-2 text-sm text-[#A3A7BC]">이 주기에 기록한 지출이 없습니다.</p> : <>
@@ -218,4 +219,40 @@ export function LedgerView({ loading, entries, todayPrompt, addEntry, editEntry,
       </div>
     </div>
   </section>
+}
+
+// One total per payday. It is keyed by the cycle and the saved amount so the field restarts from the stored value.
+function AssetCard({ day, current, previous, saveAsset, removeAsset }: {
+  day: string
+  current: AssetSnapshot | undefined
+  previous: AssetSnapshot | undefined
+  saveAsset: (day: string, amount: number) => Promise<void>
+  removeAsset: (id: number) => Promise<void>
+}) {
+  const [digits, setDigits] = useState(current ? String(current.amount) : "")
+  const [saving, setSaving] = useState(false)
+  const amount = Number(digits || 0)
+  const changed = digits !== "" && amount !== current?.amount && amount <= MAX_ASSET
+  const diff = current && previous ? current.amount - previous.amount : null
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (!changed) return
+    setSaving(true)
+    try { await saveAsset(day, amount) } finally { setSaving(false) }
+  }
+
+  return <form onSubmit={submit} className="mt-4 rounded-2xl border border-dashed border-[#D7C8F0] bg-[#FBF9FC] p-3 sm:p-4">
+    <div className="flex items-center justify-between gap-2">
+      <p className="flex items-center gap-1.5 text-sm font-bold text-[#2F3660]"><Landmark className="size-4 text-[#7A6BC9]" />{dayLabel(day, { month: "long", day: "numeric" })} 월급날 자산</p>
+      {current && <AlertDialog><AlertDialogTrigger asChild><Button type="button" size="icon" variant="ghost" aria-label="자산 기록 삭제" className="size-7 text-[#C06A84]"><Trash2 className="size-4" /></Button></AlertDialogTrigger><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>이 자산 기록을 삭제할까요?</AlertDialogTitle><AlertDialogDescription>{dayLabel(day, { month: "long", day: "numeric" })} 자산 {won(current.amount)} 기록이 삭제됩니다.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>취소</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => void removeAsset(current.id)}>삭제</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>}
+    </div>
+    <p className="mt-1 text-xs text-[#8A8FA8]">통장·예적금·투자를 모두 더한 금액을 월급날마다 적어 두면 한 달 사이의 변화가 보입니다.</p>
+    <div className="mt-3 flex gap-2">
+      <span className="relative min-w-0 flex-1"><Input aria-label="월급날 자산 금액" inputMode="numeric" autoComplete="off" value={formatDigits(digits)} onChange={(event) => setDigits(event.target.value.replace(/\D/g, "").replace(/^0+(?=\d)/, "").slice(0, 13))} placeholder="0" className="h-11 bg-white pr-9 text-right text-base tabular-nums" /><span className="pointer-events-none absolute inset-y-0 right-3 grid place-items-center text-sm text-[#8A8FA8]">원</span></span>
+      <Button type="submit" disabled={saving || !changed} className="h-11 shrink-0 bg-[#7A6BC9] text-white hover:bg-[#6A5BB9]"><Save />{saving ? "저장 중" : current ? "수정" : "저장"}</Button>
+    </div>
+    {amount > MAX_ASSET && <p role="alert" className="mt-1 text-xs text-[#C0456B]">자산은 1조 원 이하로 입력해 주세요.</p>}
+    {diff !== null && previous && <p className="mt-2 text-sm text-[#5A6185]">{dayLabel(previous.snapshot_date, { month: "long", day: "numeric" })} 기록보다 <strong className={diff < 0 ? "text-[#C0456B]" : "text-[#2F7A4F]"}>{diff < 0 ? "-" : "+"}{won(Math.abs(diff))}</strong></p>}
+  </form>
 }

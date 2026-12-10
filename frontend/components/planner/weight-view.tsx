@@ -2,9 +2,10 @@
 
 import { FormEvent, useMemo, useState } from "react"
 import { Activity, CalendarDays, Check, Dumbbell, Flame, LoaderCircle, Ruler, Save, Scale, Sparkles, Trash2, Undo2, Utensils } from "lucide-react"
-import { CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts"
-import type { BodySettings, DietReview, FoodNutrition, MealDraft, MealEntry, MealType, TodayItem, WeightRecord, WorkoutSessionDraft, WorkoutSettings, WorkoutWeek } from "@/lib/types"
+import { CartesianGrid, Line, LineChart, ReferenceLine, XAxis, YAxis, useChartWidth } from "recharts"
+import type { BodySettings, DietReview, FoodNutrition, MealDraft, MealEntry, MealType, TodayItem, WeightRecord, WorkoutSessionDraft, WorkoutSettings, WorkoutWeek, InjectionState } from "@/lib/types"
 import { WorkoutPanel } from "@/components/planner/workout-panel"
+import { InjectionCard } from "@/components/planner/injection-card"
 import { dateKey, formatDate } from "@/components/planner/helpers"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -15,6 +16,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { LoadingCards } from "@/components/planner/shared"
 
 const chartConfig = { weight: { label: "몸무게", color: "#E85D8E" } } satisfies ChartConfig
+// Chart positions are UTC-midnight timestamps of calendar days; midnight UTC is 09:00 in Seoul, the same day.
+const dayStamp = (day: string) => Date.parse(`${day}T00:00:00Z`)
+const shortDay = (stamp: number) => formatDate(new Date(stamp).toISOString(), { month: "numeric", day: "numeric" })
 const mealLabels: Record<MealType, string> = { BREAKFAST: "아침", LUNCH: "점심", DINNER: "저녁", SNACK: "간식" }
 const emptyMeal = (): MealDraft => ({ eaten_on: dateKey(new Date()), meal_type: "BREAKFAST", food_name: "", calories_kcal: null, protein_g: null })
 
@@ -33,7 +37,7 @@ function nutrition(value: number | null, unit: string) {
 
 export type HealthTab = "workout" | "diet" | "weight"
 
-export function WeightView({ loading, tab, onTabChange, settings, records, meals, foods, review, workoutWeek, workoutSettings, saveWeight, saveHeight, saveTargets, saveMeal, removeMeal, analyzeDiet, dietPrompt, setDietDone, saveWorkout, addWorkout, removeWorkout, planWorkouts, saveWorkoutSettings }: {
+export function WeightView({ loading, tab, onTabChange, settings, records, meals, foods, review, workoutWeek, workoutSettings, saveWeight, saveHeight, saveTargets, saveMeal, removeMeal, analyzeDiet, dietPrompt, setDietDone, injections, recordInjection, shiftInjection, removeInjection, saveWorkout, addWorkout, removeWorkout, planWorkouts, saveWorkoutSettings }: {
   tab: HealthTab
   onTabChange: (tab: HealthTab) => void
   workoutWeek: WorkoutWeek | null
@@ -57,6 +61,10 @@ export function WeightView({ loading, tab, onTabChange, settings, records, meals
   analyzeDiet: () => Promise<void>
   dietPrompt: TodayItem | undefined
   setDietDone: (completed: boolean) => Promise<void>
+  injections: InjectionState
+  recordInjection: (day: string) => Promise<void>
+  shiftInjection: (weeks: 1 | -1) => Promise<void>
+  removeInjection: (id: number) => Promise<void>
 }) {
   const [weight, setWeight] = useState("")
   const [measuredOn, setMeasuredOn] = useState(() => dateKey(new Date()))
@@ -67,12 +75,20 @@ export function WeightView({ loading, tab, onTabChange, settings, records, meals
   const [saving, setSaving] = useState(false)
   const [analyzing, setAnalyzing] = useState(false)
   const [settling, setSettling] = useState(false)
+  const [hoveredInjection, setHoveredInjection] = useState<number | null>(null)
 
   const latest = records.at(-1)
   const bmi = latest ? latest.weight_kg / ((settings.height_cm / 100) ** 2) : null
+  // The horizontal axis is real time, not record order, so a day without a weigh-in
+  // (such as an injection day) still has its own place on the chart.
   const chartData = useMemo(() => records.slice(-16).map((item) => ({
-    label: formatDate(`${item.measured_on}T12:00:00+09:00`, { month: "numeric", day: "numeric" }), weight: item.weight_kg,
+    stamp: dayStamp(item.measured_on), label: shortDay(dayStamp(item.measured_on)), weight: item.weight_kg,
   })), [records])
+  // Injections since the first weight shown; a later one stretches the axis to include it.
+  const injectionMarks = useMemo(() => chartData.length
+    ? injections.records.map((item) => dayStamp(item.injected_on)).filter((stamp) => stamp >= chartData[0].stamp).sort((a, b) => a - b)
+    : [], [chartData, injections.records])
+  const chartEnd = Math.max(chartData.at(-1)?.stamp ?? 0, ...injectionMarks)
   const totals = useMemo(() => ({
     calories: meals.reduce((sum, item) => sum + (item.calories_kcal ?? 0), 0),
     protein: meals.reduce((sum, item) => sum + (item.protein_g ?? 0), 0),
@@ -219,13 +235,35 @@ export function WeightView({ loading, tab, onTabChange, settings, records, meals
           <article className="rounded-[1.3rem] bg-[#FCE4EE] p-5"><div className="flex items-center gap-2 text-[#C06A84]"><Activity className="size-5" /><p className="text-sm font-semibold">현재 BMI</p></div><div className="mt-5 flex flex-wrap items-end gap-2"><p className="font-display text-3xl leading-none text-[#2B3561]">{bmi ? bmi.toFixed(1) : "—"}</p>{bmi && <Badge className="mb-1 bg-[#FCE4EE] text-[#4A5590] hover:bg-[#FCE4EE]">{bmiLabel(bmi)}</Badge>}</div><p className="mt-2 text-sm text-[#8A8FA8]">대한비만학회 성인 기준 참고 분류이며 의료 진단은 아닙니다.</p></article>
           <article className="rounded-[1.3rem] bg-[#FFF3B0] p-5"><div className="flex items-center gap-2 text-[#A66A1E]"><Ruler className="size-5" /><p className="text-sm font-semibold">키</p></div><div className="mt-4 flex items-center gap-2"><Input aria-label="키 센티미터" type="number" min={51} max={250} step="0.1" value={height} onChange={(e) => setHeight(e.target.value)} className="h-11" /><span className="shrink-0 text-sm text-[#5A6185]">cm</span></div><Button type="button" variant="outline" disabled={saving} onClick={() => void updateHeight()} className="mt-3 h-10 w-full">키 저장</Button></article>
         </div>
+        <InjectionCard state={injections} record={recordInjection} shift={shiftInjection} remove={removeInjection} />
         <div className="grid gap-5 lg:grid-cols-[minmax(280px,0.7fr)_minmax(0,1.5fr)]">
           <form onSubmit={submitWeight} className="rounded-[1.3rem] border bg-white p-5 sm:p-6"><div className="flex items-center gap-2 text-[#E85D8E]"><CalendarDays className="size-5" /><h3 className="font-bold text-[#2F3660]">측정값 입력</h3></div><label className="mt-5 grid gap-1.5 text-sm font-medium">측정일<Input required type="date" value={measuredOn} onChange={(e) => setMeasuredOn(e.target.value)} /></label><label className="mt-4 grid gap-1.5 text-sm font-medium">몸무게 (kg)<Input required type="number" min={20} max={400} step="0.1" inputMode="decimal" placeholder="예: 72.4" value={weight} onChange={(e) => setWeight(e.target.value)} /></label><Button type="submit" disabled={saving || !weight} className="mt-5 h-11 w-full bg-[#2B3561]"><Save />{saving ? "저장 중" : "기록 저장"}</Button></form>
-          <section className="min-w-0 rounded-[1.3rem] border bg-white p-4 sm:p-6"><h3 className="font-bold text-[#2F3660]">주간 변화</h3>{chartData.length ? <ChartContainer config={chartConfig} className="mt-4 h-[280px] w-full aspect-auto"><LineChart accessibilityLayer data={chartData}><CartesianGrid vertical={false} strokeDasharray="3 3" /><XAxis dataKey="label" tickLine={false} axisLine={false} /><YAxis domain={["dataMin - 2", "dataMax + 2"]} tickLine={false} axisLine={false} width={38} /><ChartTooltip cursor={false} content={<ChartTooltipContent formatter={(value) => `${Number(value).toFixed(1)} kg`} />} /><Line type="monotone" dataKey="weight" stroke="var(--color-weight)" strokeWidth={3} dot={{ fill: "var(--color-weight)", r: 4 }} /></LineChart></ChartContainer> : <div className="mt-4 grid h-[280px] place-items-center rounded-xl border border-dashed text-sm text-[#8A8FA8]">첫 몸무게를 기록해 보세요.</div>}</section>
+          <section className="min-w-0 rounded-[1.3rem] border bg-white p-4 sm:p-6"><h3 className="font-bold text-[#2F3660]">주간 변화</h3>{chartData.length ? <ChartContainer config={chartConfig} className="mt-4 h-[280px] w-full aspect-auto"><LineChart accessibilityLayer data={chartData} margin={{ top: 14, right: 12 }}><CartesianGrid vertical={false} strokeDasharray="3 3" /><XAxis dataKey="stamp" type="number" scale="time" domain={[chartData[0].stamp, chartEnd]} ticks={chartData.map((item) => item.stamp)} tickFormatter={shortDay} tickLine={false} axisLine={false} /><YAxis domain={["dataMin - 2", "dataMax + 2"]} tickLine={false} axisLine={false} width={38} />{injectionMarks.map((stamp) => <ReferenceLine key={stamp} x={stamp} stroke="#7A6BC9" strokeWidth={hoveredInjection === stamp ? 2.5 : 1.5} strokeDasharray="4 3" label={<InjectionMarker stamp={stamp} active={hoveredInjection === stamp} onHover={(on) => setHoveredInjection(on ? stamp : null)} />} />)}<ChartTooltip cursor={false} content={<ChartTooltipContent labelFormatter={(_, payload) => payload?.[0]?.payload?.label} formatter={(value) => `${Number(value).toFixed(1)} kg`} />} /><Line type="monotone" dataKey="weight" stroke="var(--color-weight)" strokeWidth={3} dot={{ fill: "var(--color-weight)", r: 4 }} /></LineChart></ChartContainer> : <div className="mt-4 grid h-[280px] place-items-center rounded-xl border border-dashed text-sm text-[#8A8FA8]">첫 몸무게를 기록해 보세요.</div>}</section>
         </div>
       </TabsContent>
     </Tabs>
   </section>
+}
+
+// The ▼ on an injection line. Recharts passes the line's box as viewBox. Hovering (or tapping)
+// anywhere along the line shows that day in a small bubble kept inside the chart.
+function InjectionMarker({ viewBox, stamp, active, onHover }: {
+  viewBox?: { x?: number; y?: number; height?: number }
+  stamp: number
+  active: boolean
+  onHover: (on: boolean) => void
+}) {
+  const chartWidth = useChartWidth() ?? 0
+  const x = viewBox?.x ?? 0
+  const y = viewBox?.y ?? 0
+  const text = `${formatDate(new Date(stamp).toISOString(), { month: "long", day: "numeric", weekday: "short" })} 마운자로`
+  const width = 132
+  const left = Math.min(Math.max(x - width / 2, 4), Math.max(chartWidth - width - 4, 4))
+  return <g onMouseEnter={() => onHover(true)} onMouseLeave={() => onHover(false)} onClick={() => onHover(!active)}>
+    <rect x={x - 9} y={y - 14} width={18} height={(viewBox?.height ?? 0) + 14} fill="transparent" pointerEvents="all" />
+    <text x={x} y={y - 3} textAnchor="middle" fontSize={10} fill="#7A6BC9">▼</text>
+    {active && <g pointerEvents="none"><rect x={left} y={y + 4} width={width} height={24} rx={8} fill="#2B3561" /><text x={left + width / 2} y={y + 20} textAnchor="middle" fontSize={12} fontWeight={600} fill="#ffffff">{text}</text></g>}
+  </g>
 }
 
 function Stat({ label, value, sub, good }: { label: string; value: string; sub?: string; good?: boolean }) {

@@ -7,9 +7,10 @@ from app.api.schemas import (
     RecurringTaskResponse, ScheduleResponse, ScheduleStatusUpdate, TaskCreate, TaskUpdate, TodayItemResponse,
     TodayItemsReorder, TodayItemUpdate, WeightRecordResponse, WorkoutSessionResponse, WorkoutSettingsResponse, WorkoutWeekResponse, GratitudeEntryResponse, PhotoResponse,
     TodayPromptStatusUpdate, LedgerEntryResponse, LedgerSettingsResponse,
+    AssetSnapshotResponse, InjectionStateResponse,
 )
 from app.actions import ActionResponse, ActionService, ApprovalSelection
-from app.inputs import BodySettingsInput, MealEntryInput, RecurringTaskInput, ScheduleInput, TodayItemInput, WeightRecordInput, WorkoutSessionInput, WorkoutSettingsInput, GratitudeEntryInput, LedgerEntryInput, PhotoInput, PhotoCaptionInput, PhotosReorderInput
+from app.inputs import BodySettingsInput, MealEntryInput, RecurringTaskInput, ScheduleInput, TodayItemInput, WeightRecordInput, WorkoutSessionInput, WorkoutSettingsInput, GratitudeEntryInput, LedgerEntryInput, AssetSnapshotInput, InjectionRecordInput, InjectionShiftInput, PhotoInput, PhotoCaptionInput, PhotosReorderInput
 from app.models import Task
 from app.planning import Preferences
 from app.storage_service import DatabasePlanningService
@@ -166,6 +167,28 @@ def delete_weight_record(identifier: Identifier, service: Service):
     return Response(status_code=204)
 
 
+@router.get("/body/injections", response_model=InjectionStateResponse, tags=["Body"])
+def injection_state(service: Service):
+    """Injection history plus the planned next days (two weeks apart)."""
+    return service.get_injection_state()
+
+
+@router.post("/body/injections", response_model=InjectionStateResponse, status_code=201, tags=["Body"])
+def record_injection(value: InjectionRecordInput, service: Service):
+    return service.record_injection(value)
+
+
+@router.post("/body/injections/shift", response_model=InjectionStateResponse, tags=["Body"])
+def shift_injection_due(value: InjectionShiftInput, service: Service):
+    """Postpone the next injection by one week, or undo one postponement."""
+    return service.shift_injection_due(value)
+
+
+@router.delete("/body/injections/{identifier}", response_model=InjectionStateResponse, tags=["Body"])
+def delete_injection(identifier: Identifier, service: Service):
+    return service.delete_injection(identifier)
+
+
 @router.get("/body/meals", response_model=list[MealEntryResponse], tags=["Body"])
 def meal_entries(service: Service):
     return service.list_meal_entries()
@@ -273,6 +296,24 @@ def delete_gratitude_entry(identifier: Identifier, service: Service):
 def ledger_settings(service: Service):
     """The ledger stays hidden until its start date in Asia/Seoul time."""
     return service.get_ledger_settings()
+
+
+# Declared before /ledger/{identifier} so "assets" is not read as an entry id.
+@router.get("/ledger/assets", response_model=list[AssetSnapshotResponse], tags=["Ledger"])
+def asset_snapshots(service: Service):
+    return service.list_asset_snapshots()
+
+
+@router.put("/ledger/assets", response_model=AssetSnapshotResponse, tags=["Ledger"])
+def save_asset_snapshot(value: AssetSnapshotInput, service: Service):
+    """Record total assets for a date; the same date is replaced."""
+    return service.save_asset_snapshot(value)
+
+
+@router.delete("/ledger/assets/{identifier}", status_code=204, tags=["Ledger"])
+def delete_asset_snapshot(identifier: Identifier, service: Service):
+    service.delete_asset_snapshot(identifier)
+    return Response(status_code=204)
 
 
 @router.get("/ledger", response_model=list[LedgerEntryResponse], tags=["Ledger"])

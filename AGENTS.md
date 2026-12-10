@@ -2070,3 +2070,80 @@ statements that the responsive frontend is absent. Phase 7 has not been started.
   `/health` and `/api/ledger/settings` in OpenAPI, then run the Worker deploy.
   The old frontend tolerates the new backend and the new frontend tolerates an
   old backend (the ledger fetch failure is ignored), so a brief mismatch is safe.
+
+## 2026-12-10 - Local draft: payday assets, ledger charts and Mounjaro schedule
+
+- State found at the start: the Render backend runs `f04bbc0` (Live since
+  2026-12-04), but the Cloudflare Worker is still version `afaaf5cf` from
+  2026-11-10 because the Worker deploy command was never run for that release.
+  The ledger page, the diet "기록 완료" card and the gratitude fix are therefore
+  not visible in production yet; the next Worker deploy ships them together
+  with this work. This entry is a local draft: no commit, push or deploy.
+- Request 1: a field in the ledger to write total assets on each 25th (payday),
+  and a button that shows graphs. Added `asset_snapshots` (one whole-won total
+  per date, up to 1 trillion) with `GET/PUT /api/ledger/assets` and
+  `DELETE /api/ledger/assets/{id}`; the same date is replaced and future dates
+  are refused. The ledger summary has a "월급날 자산" field for the first day of
+  the cycle being shown, with the change from the previous record. A protected
+  "자산 기록" Today prompt appears on the 25th once the ledger has started and
+  completes when that day's total is saved. "그래프로 보기" opens an asset line
+  chart and a bar chart of income, expenses and savings for the last six pay
+  cycles (the second chart was added as a reasonable reading of "graph view").
+- Request 2: a Mounjaro schedule above the weight chart, with the next day two
+  weeks after the latest injection and a one-week postponement that also moves
+  later days. Added `injection_records` and the singleton `injection_plan`
+  (stored next day once postponed). APIs: `GET/POST /api/body/injections`,
+  `POST /api/body/injections/shift` ({weeks: 1 | -1}) and
+  `DELETE /api/body/injections/{id}`, each returning the whole state (records
+  with gap days, next day, postponed weeks, three upcoming days). Recording a
+  new latest injection restarts the count and clears postponements; an older
+  backfilled record keeps the plan; at most 26 weeks of postponement.
+- A protected "마운자로 맞는 날" Today prompt is materialized only for the
+  current day when the plan is due or overdue. Recording completes it,
+  postponing removes it, and removing a record reopens or deletes it.
+- Frontend: `ledger-utils.ts` (shared pay-cycle helpers), `ledger-charts.tsx`,
+  `injection-card.tsx`; `ledger-view.tsx` gained the asset field and the chart
+  toggle; Today routes the two new prompts to the ledger and to Health > 몸무게.
+- Verification: 243 backend tests passed (6 in test_injections.py, 3 asset
+  tests in test_ledger.py); frontend tsc, ESLint and the Vinext production
+  build passed. Local browser smoke on the throwaway preview database covered
+  the due-day prompt opening the weight tab, postpone and undo (prompt removed
+  and restored), recording today (next day two weeks later, prompt completed),
+  editing a payday total with its difference, both charts, and 375 px layouts
+  without horizontal scroll.
+- Assumptions to confirm: the asset field is tied to the 25th of the cycle on
+  screen; the reminder keeps showing after the planned day until handled; the
+  medicine name is fixed text; injection days are not drawn on the weight chart.
+- Follow-up the same day: the owner asked to see the injection days on the
+  weight chart. The chart's horizontal axis is now real time (numeric
+  timestamps with a time scale) instead of record order, so days without a
+  weigh-in have a position. Each injection since the first weight shown is a
+  dashed purple vertical line with a ▼ marker, the axis stretches to include an
+  injection later than the last weigh-in, and a caption above the chart lists
+  the marked days. Sample weights were added to the throwaway preview database
+  only. tsc, ESLint and the production build passed; the preview showed three
+  markers for the three sample injections.
+- The owner then asked to drop the caption listing the marked days and show
+  the day on hover instead. Each injection line now carries a ▼ whose whole
+  line is a hover (and tap) target that shows "11월 26일 (목) 마운자로" in a
+  bubble kept inside the chart width; the caption was removed.
+
+## 2026-12-10 - Assets, charts and Mounjaro schedule: release candidate
+
+- The owner asked to prepare this draft for deployment together with the
+  2026-12-04 release whose Worker deploy never ran. Nothing is deployed yet.
+- Release verification: 243 backend tests passed on Python 3.12; frontend tsc,
+  ESLint and the Vinext production build passed; `deploy-cloudflare.mjs
+  --skip-build --dry-run` passed with only the BACKEND_API_URL binding
+  (1400 KiB upload, 412 KiB gzip); wrangler is still logged in on this PC; the
+  secret-pattern scan of the change found nothing.
+- Production impact: three new tables created on startup (`asset_snapshots`,
+  `injection_records`, `injection_plan`); no ALTER and no change to existing
+  rows. The "자산 기록" prompt needs the ledger to be open (from 2026-12-25) and
+  the "마운자로 맞는 날" prompt needs at least one recorded injection, so
+  neither appears by itself after the deploy.
+- Deployment order: push main, deploy Render `personal-planning-agent-api-64ij`
+  (manual "Deploy latest commit"), confirm `/api/ledger/assets` and
+  `/api/body/injections` in OpenAPI, then the owner runs the Worker deploy from
+  PowerShell. That single Worker deploy also ships the ledger page, the diet
+  "기록 완료" card and the gratitude fix from the earlier release.

@@ -1,4 +1,4 @@
-import type { ActionSelection, AgentResponse, BodySettings, DietReview, FixedSchedule, FoodNutrition, MealDraft, MealEntry, PendingAction, Photo, PhotoDraft, Plan, Preferences, RecurringTask, RecurringTaskDraft, ScheduleDraft, Task, TaskDraft, TodayItem, WeightRecord, WorkoutSession, WorkoutSessionDraft, WorkoutSettings, WorkoutWeek, GratitudeEntry, GratitudeDraft, LedgerDraft, LedgerEntry, LedgerSettings } from "@/lib/types"
+import type { ActionSelection, AgentResponse, BodySettings, DietReview, FixedSchedule, FoodNutrition, MealDraft, MealEntry, PendingAction, Photo, PhotoDraft, Plan, Preferences, RecurringTask, RecurringTaskDraft, ScheduleDraft, Task, TaskDraft, TodayItem, WeightRecord, WorkoutSession, WorkoutSessionDraft, WorkoutSettings, WorkoutWeek, GratitudeEntry, GratitudeDraft, LedgerDraft, LedgerEntry, LedgerSettings, AssetSnapshot, InjectionState } from "@/lib/types"
 
 export class ApiError extends Error {
   constructor(message: string, public status: number) {
@@ -65,6 +65,13 @@ export const api = {
   createLedgerEntry: (value: LedgerDraft) => request<LedgerEntry>("/ledger", { method: "POST", body: JSON.stringify(value) }),
   updateLedgerEntry: (id: number, value: LedgerDraft) => request<LedgerEntry>(`/ledger/${id}`, { method: "PUT", body: JSON.stringify(value) }),
   deleteLedgerEntry: (id: number) => request<void>(`/ledger/${id}`, { method: "DELETE" }),
+  assetSnapshots: () => request<AssetSnapshot[]>("/ledger/assets"),
+  saveAssetSnapshot: (snapshot_date: string, amount: number) => request<AssetSnapshot>("/ledger/assets", { method: "PUT", body: JSON.stringify({ snapshot_date, amount }) }),
+  deleteAssetSnapshot: (id: number) => request<void>(`/ledger/assets/${id}`, { method: "DELETE" }),
+  injectionState: () => request<InjectionState>("/body/injections"),
+  recordInjection: (injected_on: string) => request<InjectionState>("/body/injections", { method: "POST", body: JSON.stringify({ injected_on }) }),
+  shiftInjection: (weeks: 1 | -1) => request<InjectionState>("/body/injections/shift", { method: "POST", body: JSON.stringify({ weeks }) }),
+  deleteInjection: (id: number) => request<InjectionState>(`/body/injections/${id}`, { method: "DELETE" }),
   setDietTodayStatus: (completed: boolean) => request<TodayItem>("/body/meals/today/status", { method: "PUT", body: JSON.stringify({ completed }) }),
   setLedgerTodayStatus: (completed: boolean) => request<TodayItem>("/ledger/today/status", { method: "PUT", body: JSON.stringify({ completed }) }),
   photos: () => request<Photo[]>("/photos"),

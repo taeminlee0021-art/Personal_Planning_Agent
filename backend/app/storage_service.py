@@ -5,7 +5,7 @@ from datetime import date, datetime, time, timedelta
 
 from app import database as db
 from app.errors import ConflictError
-from app.inputs import BodySettingsInput, ManualPlanInput, MealEntryInput, RecurringTaskInput, ScheduleInput, TodayItemInput, WeightRecordInput, WorkoutSessionInput, WorkoutSettingsInput, GratitudeEntryInput, LedgerEntryInput, PhotoInput, PhotoCaptionInput
+from app.inputs import BodySettingsInput, ManualPlanInput, MealEntryInput, RecurringTaskInput, ScheduleInput, TodayItemInput, WeightRecordInput, WorkoutSessionInput, WorkoutSettingsInput, GratitudeEntryInput, LedgerEntryInput, AssetSnapshotInput, InjectionRecordInput, InjectionShiftInput, PhotoInput, PhotoCaptionInput
 from app.diet import DietAnalysis
 from app.workout import MUSCLE_GROUP_LABELS, WorkoutPlan
 from app.models import Proposal, Task
@@ -37,6 +37,18 @@ def ledger_start_date():
 # "기록 완료" on the diet tab, because one saved meal does not finish a day.
 DIET_LOG_PROMPT = "식단 기록"
 DAILY_DIET_PROMPT = True
+
+# On each payday the ledger also asks for a total-assets snapshot; saving one
+# for that date completes the prompt.
+ASSET_PROMPT = "자산 기록"
+LEDGER_PAY_DAY = 25
+
+# Mounjaro schedule: the next injection is planned two weeks after the latest
+# one, and the owner may push it back a week at a time to stretch the interval.
+INJECTION_PROMPT = "마운자로 맞는 날"
+INJECTION_INTERVAL_DAYS = 14
+INJECTION_POSTPONE_DAYS = 7
+MAX_INJECTION_POSTPONE_WEEKS = 26
 
 
 def json_row(row):
@@ -245,8 +257,16 @@ class DatabasePlanningService:
         if DAILY_LEDGER_PROMPT and item_date >= ledger_start_date():
             # Never auto-completed: only "작성 완료" on the ledger page settles it.
             prompt_specs.append((LEDGER_PROMPT, False))
+            if item_date.day == LEDGER_PAY_DAY:
+                prompt_specs.append((ASSET_PROMPT, bool(repository.list(
+                    db.asset_snapshots, db.asset_snapshots.c.snapshot_date == item_date))))
         if DAILY_DIET_PROMPT:
             prompt_specs.append((DIET_LOG_PROMPT, False))
+        # Shown on the planned day and, if nothing was decided, on later days too.
+        # Only "today" gets one so that an overdue plan does not fill past days.
+        injection_due = self._injection_schedule(repository)[2]
+        if injection_due is not None and injection_due <= item_date == now.date():
+            prompt_specs.append((INJECTION_PROMPT, False))
         if item_date.weekday() == 6:
             prompt_specs += [
                 ("주간 식단 평가", bool(repository.list(
@@ -984,6 +1004,165 @@ class DatabasePlanningService:
     def set_diet_today_status(self, completed: bool):
         """The diet tab's explicit "기록 완료" settles today's meal-log prompt."""
         return self._set_today_prompt_status(DIET_LOG_PROMPT, completed)
+
+    @staticmethod
+    def _protected_prompts(repository, title):
+        return repository.list(
+            db.today_items,
+            db.today_items.c.source == "RECURRING",
+            db.today_items.c.recurrence_id.is_(None),
+            db.today_items.c.title == title)
+
+    def list_asset_snapshots(self):
+        with self.database.transaction() as repository:
+            rows = repository.list(db.asset_snapshots)
+            return [json_row(row) for row in sorted(rows, key=lambda item: item["snapshot_date"])]
+
+    def _sync_asset_prompt(self, repository, day):
+        completed = bool(repository.list(
+            db.asset_snapshots, db.asset_snapshots.c.snapshot_date == day))
+        for prompt in self._protected_prompts(repository, ASSET_PROMPT):
+            if prompt["item_date"] == day and (prompt["status"] == "COMPLETED") != completed:
+                repository.update(db.today_items, prompt["id"], {
+                    "status": "COMPLETED" if completed else "TODO",
+                    "completion_count": 1 if completed else 0,
+                    "updated_at": self.current_time(),
+                })
+
+    def save_asset_snapshot(self, value: AssetSnapshotInput):
+        """One total per date: saving the same date again replaces it."""
+        value = AssetSnapshotInput.model_validate(value.model_dump())
+        now = self.current_time()
+        if value.snapshot_date > now.date():
+            raise ConflictError("미래 날짜의 자산은 기록할 수 없습니다.")
+        with self.database.transaction(write=True) as repository:
+            existing = repository.list(
+                db.asset_snapshots, db.asset_snapshots.c.snapshot_date == value.snapshot_date)
+            values = {
+                "snapshot_date": value.snapshot_date,
+                "amount": value.amount,
+                "created_at": existing[0]["created_at"] if existing else now,
+                "updated_at": now,
+            }
+            row = (repository.update(db.asset_snapshots, existing[0]["id"], values)
+                   if existing else repository.insert(db.asset_snapshots, values))
+            self._sync_asset_prompt(repository, value.snapshot_date)
+            return json_row(row)
+
+    def delete_asset_snapshot(self, identifier):
+        with self.database.transaction(write=True) as repository:
+            row = repository.get(db.asset_snapshots, identifier)
+            repository.delete(db.asset_snapshots, identifier)
+            self._sync_asset_prompt(repository, row["snapshot_date"])
+
+    @staticmethod
+    def _injection_schedule(repository):
+        """Return (records oldest first, earliest next day, planned next day)."""
+        rows = sorted(repository.list(db.injection_records), key=lambda item: item["injected_on"])
+        if not rows:
+            return rows, None, None
+        base = rows[-1]["injected_on"] + timedelta(days=INJECTION_INTERVAL_DAYS)
+        plans = repository.list(db.injection_plan)
+        stored = plans[0]["next_due_date"] if plans else None
+        return rows, base, stored if stored is not None and stored >= base else base
+
+    @staticmethod
+    def _store_injection_due(repository, next_due):
+        if repository.list(db.injection_plan):
+            repository.update(db.injection_plan, 1, {"next_due_date": next_due})
+        else:
+            repository.insert(db.injection_plan, {"id": 1, "next_due_date": next_due})
+
+    def _sync_injection_prompts(self, repository):
+        """Keep "마운자로 맞는 날" rows in step with the records and the plan."""
+        rows, _, next_due = self._injection_schedule(repository)
+        injected = {row["injected_on"] for row in rows}
+        now = self.current_time()
+        for prompt in self._protected_prompts(repository, INJECTION_PROMPT):
+            day = prompt["item_date"]
+            if day in injected:
+                target = "COMPLETED"
+            elif next_due is not None and day >= next_due:
+                target = "TODO"
+            else:
+                # Postponed, or its injection record was removed.
+                repository.delete(db.today_items, prompt["id"])
+                continue
+            if prompt["status"] != target:
+                repository.update(db.today_items, prompt["id"], {
+                    "status": target,
+                    "completion_count": 1 if target == "COMPLETED" else 0,
+                    "updated_at": now,
+                })
+
+    def _injection_state(self, repository):
+        rows, base, next_due = self._injection_schedule(repository)
+        records, previous = [], None
+        for row in rows:
+            day = row["injected_on"]
+            records.append({
+                "id": row["id"],
+                "injected_on": day.isoformat(),
+                "gap_days": (day - previous).days if previous is not None else None,
+            })
+            previous = day
+        interval = timedelta(days=INJECTION_INTERVAL_DAYS)
+        return {
+            "records": records[::-1],
+            "interval_days": INJECTION_INTERVAL_DAYS,
+            "next_due_date": next_due.isoformat() if next_due else None,
+            "postponed_weeks": (next_due - base).days // INJECTION_POSTPONE_DAYS if next_due else 0,
+            "upcoming_dates": [(next_due + interval * index).isoformat() for index in range(3)] if next_due else [],
+        }
+
+    def get_injection_state(self):
+        with self.database.transaction() as repository:
+            return self._injection_state(repository)
+
+    def record_injection(self, value: InjectionRecordInput):
+        value = InjectionRecordInput.model_validate(value.model_dump())
+        now = self.current_time()
+        day = value.injected_on or now.date()
+        if day > now.date():
+            raise ConflictError("미래 날짜는 기록할 수 없습니다.")
+        with self.database.transaction(write=True) as repository:
+            if repository.list(db.injection_records, db.injection_records.c.injected_on == day):
+                raise ConflictError("이미 기록한 날짜입니다.")
+            repository.insert(db.injection_records, {"injected_on": day, "created_at": now})
+            rows, _, _ = self._injection_schedule(repository)
+            if rows[-1]["injected_on"] == day:
+                # A new latest injection restarts the two-week count and clears postponements.
+                self._store_injection_due(repository, day + timedelta(days=INJECTION_INTERVAL_DAYS))
+            self._sync_injection_prompts(repository)
+            return self._injection_state(repository)
+
+    def delete_injection(self, identifier):
+        with self.database.transaction(write=True) as repository:
+            removed = repository.get(db.injection_records, identifier)
+            was_latest = self._injection_schedule(repository)[0][-1]["id"] == removed["id"]
+            repository.delete(db.injection_records, identifier)
+            if was_latest:
+                rows = self._injection_schedule(repository)[0]
+                self._store_injection_due(repository, rows[-1]["injected_on"] + timedelta(
+                    days=INJECTION_INTERVAL_DAYS) if rows else None)
+            self._sync_injection_prompts(repository)
+            return self._injection_state(repository)
+
+    def shift_injection_due(self, value: InjectionShiftInput):
+        """Postpone the planned injection by a week, or take one postponement back."""
+        value = InjectionShiftInput.model_validate(value.model_dump())
+        with self.database.transaction(write=True) as repository:
+            _, base, next_due = self._injection_schedule(repository)
+            if next_due is None:
+                raise ConflictError("먼저 맞은 날짜를 기록해 주세요.")
+            shifted = next_due + timedelta(days=INJECTION_POSTPONE_DAYS * value.weeks)
+            if shifted < base:
+                raise ConflictError("미룬 적이 없어 더 당길 수 없습니다.")
+            if (shifted - base).days // INJECTION_POSTPONE_DAYS > MAX_INJECTION_POSTPONE_WEEKS:
+                raise ConflictError("더 이상 미룰 수 없습니다.")
+            self._store_injection_due(repository, shifted)
+            self._sync_injection_prompts(repository)
+            return self._injection_state(repository)
 
     MAX_PHOTOS = 10
 

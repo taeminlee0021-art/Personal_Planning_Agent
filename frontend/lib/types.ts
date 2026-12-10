@@ -271,6 +271,28 @@ export interface LedgerSettings {
   active: boolean
 }
 
+export interface AssetSnapshot {
+  id: number
+  snapshot_date: string
+  amount: number
+  created_at: string
+  updated_at: string
+}
+
+export interface InjectionRecord {
+  id: number
+  injected_on: string
+  gap_days: number | null
+}
+
+export interface InjectionState {
+  records: InjectionRecord[]
+  interval_days: number
+  next_due_date: string | null
+  postponed_weeks: number
+  upcoming_dates: string[]
+}
+
 export interface Photo {
   id: number
   caption: string

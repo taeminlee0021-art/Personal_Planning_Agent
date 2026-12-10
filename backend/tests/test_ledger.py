@@ -148,3 +148,66 @@ def test_ledger_status_is_refused_before_the_start_date(tmp_path, monkeypatch):
         assert client.get("/api/ledger/settings").json()["active"] is False
         assert client.put("/api/ledger/today/status", json={"completed": True}).status_code == 409
         assert [item for item in client.get("/api/today-items").json() if item["title"] == PROMPT] == []
+
+
+def test_asset_snapshots_keep_one_total_per_date(tmp_path):
+    from app.inputs import AssetSnapshotInput
+    database = db.Database(tmp_path / "assets.db")
+    try:
+        service = DatabasePlanningService(database, now=NOW)
+        november = service.save_asset_snapshot(AssetSnapshotInput(
+            snapshot_date=date(2026, 11, 25), amount=48_000_000))
+        december = service.save_asset_snapshot(AssetSnapshotInput(
+            snapshot_date=date(2026, 12, 25), amount=50_500_000))
+        replaced = service.save_asset_snapshot(AssetSnapshotInput(
+            snapshot_date=date(2026, 12, 25), amount=3_200_000_000))
+        assert replaced["id"] == december["id"] and replaced["amount"] == 3_200_000_000
+        assert replaced["created_at"] == december["created_at"]
+        assert [(item["snapshot_date"], item["amount"]) for item in service.list_asset_snapshots()] == [
+            ("2026-11-25", 48_000_000), ("2026-12-25", 3_200_000_000)]
+
+        with pytest.raises(ConflictError):
+            service.save_asset_snapshot(AssetSnapshotInput(snapshot_date=date(2027, 1, 25), amount=1))
+        with pytest.raises(ValidationError):
+            AssetSnapshotInput(snapshot_date=date(2026, 12, 25), amount=-1)
+        service.delete_asset_snapshot(november["id"])
+        assert len(service.list_asset_snapshots()) == 1
+    finally:
+        database.close()
+
+
+def test_payday_asset_prompt_completes_when_the_total_is_saved(tmp_path, monkeypatch):
+    from app.inputs import AssetSnapshotInput
+    monkeypatch.setattr("app.storage_service.DAILY_LEDGER_PROMPT", True)
+    database = db.Database(tmp_path / "assets-prompt.db")
+    try:
+        def asset_prompts(target):
+            return [item for item in target.list_today_items() if item["title"] == "자산 기록"]
+
+        ordinary = DatabasePlanningService(database, now=NOW)  # the 26th
+        assert asset_prompts(ordinary) == []
+
+        service = DatabasePlanningService(database, now=PAYDAY)
+        assert [item["status"] for item in asset_prompts(service)] == ["TODO"]
+        saved = service.save_asset_snapshot(AssetSnapshotInput(snapshot_date=date(2026, 12, 25), amount=50_000_000))
+        assert [item["status"] for item in asset_prompts(service)] == ["COMPLETED"]
+        service.delete_asset_snapshot(saved["id"])
+        assert [item["status"] for item in asset_prompts(service)] == ["TODO"]
+    finally:
+        database.close()
+
+
+def test_asset_api(tmp_path):
+    app = create_app(tmp_path / "assets-api.db", now=NOW)
+    with TestClient(app) as client:
+        assert client.get("/api/ledger/assets").json() == []
+        body = {"snapshot_date": "2026-12-25", "amount": 50_000_000}
+        assert client.put("/api/ledger/assets", json={**body, "amount": "50000000"}).status_code == 422
+        assert client.put("/api/ledger/assets", json={**body, "snapshot_date": "2027-01-25"}).status_code == 409
+        saved = client.put("/api/ledger/assets", json=body)
+        assert saved.status_code == 200 and saved.json()["amount"] == 50_000_000
+        again = client.put("/api/ledger/assets", json={**body, "amount": 51_000_000})
+        assert again.json()["id"] == saved.json()["id"]
+        assert [item["amount"] for item in client.get("/api/ledger/assets").json()] == [51_000_000]
+        assert client.delete(f"/api/ledger/assets/{saved.json()['id']}").status_code == 204
+        assert client.delete(f"/api/ledger/assets/{saved.json()['id']}").status_code == 404

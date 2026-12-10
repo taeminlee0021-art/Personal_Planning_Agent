@@ -4,7 +4,7 @@ from datetime import timezone
 from pathlib import Path
 
 from sqlalchemy import (
-    Boolean, CheckConstraint, Column, Date, DateTime, Float, ForeignKey, Integer,
+    BigInteger, Boolean, CheckConstraint, Column, Date, DateTime, Float, ForeignKey, Integer,
     MetaData, String, Table, Text, Time, URL, JSON, UniqueConstraint, create_engine, event, inspect, select,
 )
 from sqlalchemy.types import TypeDecorator
@@ -257,6 +257,35 @@ ledger_entries = Table(
     CheckConstraint("amount > 0 AND amount <= 1000000000"),
     CheckConstraint("necessity IS NULL OR necessity IN ('ESSENTIAL', 'FLEXIBLE', 'AVOIDABLE')"),
     sqlite_autoincrement=True,
+)
+
+asset_snapshots = Table(
+    "asset_snapshots", metadata,
+    Column("id", Integer, primary_key=True),
+    # Total assets in whole won on one day; the ledger asks for it each payday.
+    Column("snapshot_date", Date, nullable=False, unique=True, index=True),
+    Column("amount", BigInteger, nullable=False),
+    Column("created_at", UTCDateTime(), nullable=False),
+    Column("updated_at", UTCDateTime(), nullable=False),
+    CheckConstraint("amount >= 0 AND amount <= 1000000000000"),
+    sqlite_autoincrement=True,
+)
+
+injection_records = Table(
+    "injection_records", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("injected_on", Date, nullable=False, unique=True, index=True),
+    Column("created_at", UTCDateTime(), nullable=False),
+    sqlite_autoincrement=True,
+)
+
+# Singleton: the next planned injection day once it has been postponed. When it is
+# NULL or earlier than "last injection + interval", that computed day applies.
+injection_plan = Table(
+    "injection_plan", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("next_due_date", Date),
+    CheckConstraint("id = 1"),
 )
 
 photos = Table(
