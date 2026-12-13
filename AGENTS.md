@@ -2309,3 +2309,4 @@ statements that the responsive frontend is absent. Phase 7 has not been started.
   `/api/today-items`, `/api/tasks` still 302 to Access without login. The
   ChatGPT Sites frontend still needs the owner's Codex publish from main. Not
   yet confirmed by the owner in the live app.
+- The owner confirmed this release in the live app on 2026-12-13.
