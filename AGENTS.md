@@ -2255,3 +2255,19 @@ statements that the responsive frontend is absent. Phase 7 has not been started.
   `personal-planning-agent-api-64ij` manually, confirm `/api/bucket-list` and
   `/api/ledger/goal` in OpenAPI and the new CHECK in PostgreSQL, then the owner
   runs the Worker deploy from PowerShell.
+- Deployment (2026-12-13): GitHub main `05584ac`. Neon child branch
+  `backup-before-2026-12-13-release` (`br-wandering-unit-axd44r3m`, auto-delete
+  after 7 days) was taken from production first. A read-only query before the
+  deploy showed `ledger_entries` empty with the CHECK
+  `ledger_entries_entry_type_check` (three values). Render did not start by
+  itself; a manual "Deploy latest commit" on `personal-planning-agent-api-64ij`
+  went Live at 18:34 KST (`/health` 200, OpenAPI lists `/api/bucket-list`,
+  `/api/bucket-list/{identifier}` and `/api/ledger/goal`, unauthenticated calls
+  return 401). The same query afterwards showed `ck_ledger_entries_entry_type`
+  including RESISTED and unchanged counts (931 Today items, 237 meal entries,
+  0 ledger entries), so the PostgreSQL migration path is now verified on the
+  real database. The owner then ran the Worker deploy from PowerShell: version
+  `6de7da40` is live with the APP_INTERNAL_TOKEN secret retained and `/`,
+  `/api/health`, `/api/bucket-list`, `/api/ledger/goal` still 302 to Access
+  without login. The ChatGPT Sites frontend still needs the owner's Codex
+  publish from main. Not yet confirmed by the owner in the live app.
