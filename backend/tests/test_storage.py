@@ -443,6 +443,66 @@ def test_saved_task_can_be_added_to_today_and_completion_stays_in_sync(service):
     assert service.get_task(task.id).title == "냉장고 청소하기"
 
 
+def test_task_due_today_joins_today_by_itself(service):
+    today = NOW.date()
+    due = service.add_task("보고서 제출", 30, due_date=today)
+    service.add_task("내일 마감", 30, due_date=today + timedelta(days=1))
+    service.add_task("어제 마감", 30, due_date=today - timedelta(days=1))
+    service.add_task("기한 없음", 30)
+    done = service.add_task("이미 끝낸 일", 30, due_date=today)
+    service.update_task(done.id, status="COMPLETED")
+
+    items = service.list_today_items()
+    assert [(item["title"], item["source"], item["task_id"], item["status"])
+            for item in items] == [("보고서 제출", "TASK", due.id, "TODO")]
+    # Loading again, reordering or reading the week does not add it twice.
+    assert len(service.list_today_items()) == 1
+    assert len(service.reorder_today_items([items[0]["id"]])) == 1
+    assert len(service.list_week_today_items()) == 1
+    with pytest.raises(ValueError, match="already in Today"):
+        service.create_today_item_from_task(due.id)
+
+    service.update_today_item(items[0]["id"], "COMPLETED")
+    assert service.get_task(due.id).status == "COMPLETED"
+    assert len(service.list_today_items()) == 1
+
+
+def test_task_given_todays_deadline_later_is_added_on_the_next_load(service):
+    task = service.add_task("세금 신고", 30, due_date=NOW.date() + timedelta(days=3))
+    assert service.list_today_items() == []
+    service.update_task(task.id, due_date=NOW.date())
+    assert [item["task_id"] for item in service.list_today_items()] == [task.id]
+
+
+def test_removed_deadline_item_stays_removed_for_the_day(service):
+    task = service.add_task("서류 보내기", 30, due_date=NOW.date())
+    item = service.list_today_items()[0]
+    service.delete_today_item(item["id"])
+    assert service.list_today_items() == []
+    assert service.list_week_today_items() == []
+
+    # The owner can still put it back by hand, and remove it again.
+    again = service.create_today_item_from_task(task.id)
+    assert [value["id"] for value in service.list_today_items()] == [again["id"]]
+    service.delete_today_item(again["id"])
+    assert service.list_today_items() == []
+
+    # A new deadline is a new day's decision; deleting the task leaves no trace.
+    service._now = NOW + timedelta(days=1)
+    service.update_task(task.id, due_date=service._now.date())
+    assert [value["task_id"] for value in service.list_today_items()] == [task.id]
+    service.delete_task(task.id)
+    with service.database.transaction() as repository:
+        assert repository.list(db.today_task_dismissals) == []
+
+
+def test_past_days_of_the_week_do_not_get_deadline_tasks(service):
+    service.add_task("월요일 마감", 30, due_date=NOW.date())
+    service._now = NOW + timedelta(days=2)
+    assert service.list_week_today_items() == []
+    assert service.list_today_items() == []
+
+
 def test_inactive_and_nonmatching_rules_do_not_materialize(service):
     service.save_recurring_task(RecurringTaskInput(
         title="비활성", cadence="DAILY", active=False

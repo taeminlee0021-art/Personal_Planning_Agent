@@ -2271,3 +2271,31 @@ statements that the responsive frontend is absent. Phase 7 has not been started.
   `/api/health`, `/api/bucket-list`, `/api/ledger/goal` still 302 to Access
   without login. The ChatGPT Sites frontend still needs the owner's Codex
   publish from main. Not yet confirmed by the owner in the live app.
+- The owner confirmed the 2026-12-13 release in the live app the same day.
+
+## 2026-12-13 - Local draft: tasks due today join Today automatically
+
+- Owner request: a saved task whose deadline (D-day) is today should appear in
+  the Today checklist without pressing "오늘에 추가".
+- `_materialize_today_items` now inserts a task-linked Today row for every task
+  with `due_date == today` that is not COMPLETED and is not already linked for
+  the day. It runs only for the current day, so past days of the week view are
+  not back-filled, and overdue tasks are not added. The row is the same kind as
+  a manual "오늘에 추가" (source MANUAL + task_id, shown as TASK), so completion
+  stays in sync with the task in both directions.
+- New table `today_task_dismissals` (task_id, item_date, unique pair, CASCADE on
+  task delete). Deleting a task-linked Today row whose task is due that day
+  records a dismissal so the next load does not put it back. A manual re-add
+  still works. Production gets the table through `create_all`; no existing table
+  changes.
+- Frontend: saving a task due today refreshes the Today lists; task-linked rows
+  due today show an "오늘 마감" badge instead of "할 일에서 추가".
+- Verification: 256 backend tests passed (4 new in `tests/test_storage.py`);
+  tsc, ESLint and the Vinext production build passed; in the local preview a
+  task created with today's deadline appeared in Today at once, and after
+  deleting the row it stayed away across a reload.
+- The owner approved the draft and asked to deploy it. Release check: branch in
+  sync with origin/main, secret-pattern scan clean, `deploy-cloudflare.mjs
+  --skip-build --dry-run` passed (1420 KiB upload, 418 KiB gzip). No new Neon
+  backup is taken for this one: the only schema change is a new empty table and
+  `backup-before-2026-12-13-release` from earlier the same day still exists.

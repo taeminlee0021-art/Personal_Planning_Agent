@@ -273,6 +273,20 @@ class DatabasePlanningService:
                     "updated_at": now,
                 })
                 next_order += 1
+        # A task whose deadline is today joins the checklist by itself. Past days
+        # are left alone, and one the owner removed today is not put back.
+        if item_date == now.date():
+            skipped = {row["task_id"] for row in repository.list(
+                db.today_items, db.today_items.c.item_date == item_date,
+                db.today_items.c.task_id.is_not(None))}
+            skipped |= {row["task_id"] for row in repository.list(
+                db.today_task_dismissals, db.today_task_dismissals.c.item_date == item_date)}
+            for task in repository.list(db.tasks, db.tasks.c.due_date == item_date,
+                                        db.tasks.c.status != "COMPLETED"):
+                if task["id"] not in skipped:
+                    repository.insert(db.today_items, self._task_today_values(
+                        task, item_date, next_order, now))
+                    next_order += 1
         # Protected prompts (no rule row): a daily gratitude nudge plus Sunday reviews.
         prompt_specs = ([(GRATITUDE_PROMPT, self._has_gratitude_entry(repository, item_date))]
                         if DAILY_GRATITUDE_PROMPT else [])
@@ -320,6 +334,25 @@ class DatabasePlanningService:
                         "updated_at": now,
                     })
                     next_order += 1
+
+    @staticmethod
+    def _task_today_values(task, item_date, order_index, now):
+        return {
+            "title": task["title"],
+            "item_date": item_date,
+            "status": "TODO",
+            # MANUAL remains storage-compatible with the first local-only schema;
+            # task_id makes the API representation a TASK item.
+            "source": "MANUAL",
+            "recurrence_id": None,
+            "task_id": task["id"],
+            "completion_count": 0,
+            "completion_target": today_completion_target(task["title"]),
+            "order_index": order_index,
+            "created_at": now,
+            "updated_at": now,
+        }
+
     @staticmethod
     def _next_today_order(repository, item_date):
         rows = repository.list(db.today_items, db.today_items.c.item_date == item_date)
@@ -400,21 +433,8 @@ class DatabasePlanningService:
             )
             if existing:
                 raise ConflictError("Task is already in Today")
-            return today_json_row(repository.insert(db.today_items, {
-                "title": task["title"],
-                "item_date": now.date(),
-                "status": "TODO",
-                # MANUAL remains storage-compatible with the first local-only schema;
-                # task_id makes the API representation a TASK item.
-                "source": "MANUAL",
-                "recurrence_id": None,
-                "task_id": identifier,
-                "completion_count": 0,
-                "completion_target": today_completion_target(task["title"]),
-                "order_index": self._next_today_order(repository, now.date()),
-                "created_at": now,
-                "updated_at": now,
-            }))
+            return today_json_row(repository.insert(db.today_items, self._task_today_values(
+                task, now.date(), self._next_today_order(repository, now.date()), now)))
 
     def reorder_today_items(self, ordered_ids):
         item_date = self.current_time().date()
@@ -464,6 +484,17 @@ class DatabasePlanningService:
 
     def delete_today_item(self, identifier):
         with self.database.transaction(write=True) as repository:
+            item = repository.get(db.today_items, identifier)
+            if item["task_id"] is not None:
+                # Removing a deadline-day item is a decision for that day; remember it
+                # so the automatic add does not bring the task straight back.
+                task = repository.get(db.tasks, item["task_id"])
+                dismissals = db.today_task_dismissals
+                if task["due_date"] == item["item_date"] and not repository.list(
+                        dismissals, dismissals.c.task_id == task["id"],
+                        dismissals.c.item_date == item["item_date"]):
+                    repository.insert(dismissals, {
+                        "task_id": task["id"], "item_date": item["item_date"]})
             repository.delete(db.today_items, identifier)
 
     def get_body_settings(self):

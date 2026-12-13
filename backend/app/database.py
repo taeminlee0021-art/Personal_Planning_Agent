@@ -154,6 +154,17 @@ today_items = Table(
     sqlite_autoincrement=True,
 )
 
+# A deadline-day item the owner removed from Today. Without this the task would
+# be put back on the next load, because deadline tasks are added automatically.
+today_task_dismissals = Table(
+    "today_task_dismissals", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("task_id", ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True),
+    Column("item_date", Date, nullable=False),
+    UniqueConstraint("task_id", "item_date", name="uq_today_task_dismissals_task_date"),
+    sqlite_autoincrement=True,
+)
+
 body_settings = Table(
     "body_settings", metadata,
     Column("id", Integer, primary_key=True),

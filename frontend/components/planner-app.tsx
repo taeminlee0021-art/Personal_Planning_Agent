@@ -120,7 +120,11 @@ export function PlannerApp() {
     finally { setLoading(false) }
   }, [])
 
-  const onTaskSaved = useCallback((saved: Task) => setTasks((current) => upsertById(current, saved)), [])
+  const onTaskSaved = useCallback((saved: Task) => {
+    setTasks((current) => upsertById(current, saved))
+    // The server puts a task due today on the Today list when that list is loaded.
+    if (saved.due_date === dateKey(new Date()) && saved.status !== "COMPLETED") void refresh(["todayItems", "weekTodayItems"])
+  }, [refresh])
   const onScheduleSaved = useCallback((saved: FixedSchedule) => setSchedules((current) =>
     upsertById(current, saved).sort((left, right) => left.start_datetime.localeCompare(right.start_datetime))), [])
   const onRecurringSaved = useCallback((saved: RecurringTask) => {
