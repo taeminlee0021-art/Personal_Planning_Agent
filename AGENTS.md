@@ -2299,3 +2299,13 @@ statements that the responsive frontend is absent. Phase 7 has not been started.
   --skip-build --dry-run` passed (1420 KiB upload, 418 KiB gzip). No new Neon
   backup is taken for this one: the only schema change is a new empty table and
   `backup-before-2026-12-13-release` from earlier the same day still exists.
+- Deployment (2026-12-13): GitHub main `bcaccda`. Manual "Deploy latest commit"
+  on Render `personal-planning-agent-api-64ij` went live about 18:46 KST
+  (`/health` 200, unauthenticated API calls 401). A read-only query on the Neon
+  production branch showed `today_task_dismissals` present with three columns
+  and no rows, 931 Today items as before, and one open task due that day. The
+  owner ran the Worker deploy from PowerShell: version `5f9485a7` (18:47 KST) is
+  live with the APP_INTERNAL_TOKEN secret retained and `/`, `/api/health`,
+  `/api/today-items`, `/api/tasks` still 302 to Access without login. The
+  ChatGPT Sites frontend still needs the owner's Codex publish from main. Not
+  yet confirmed by the owner in the live app.
