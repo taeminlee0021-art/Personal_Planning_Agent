@@ -4,6 +4,8 @@ import { formatDate } from "@/components/planner/helpers"
 export const PAY_DAY = 25
 
 export const won = (value: number) => `${new Intl.NumberFormat("ko-KR").format(value)}원`
+// Thousands separators for an amount field that keeps only its digits.
+export const formatDigits = (digits: string) => digits ? new Intl.NumberFormat("ko-KR").format(Number(digits)) : ""
 export const dayLabel = (day: string, options: Intl.DateTimeFormatOptions) => formatDate(`${day}T12:00:00+09:00`, options)
 
 // Short axis labels: 1.2억, 350만.

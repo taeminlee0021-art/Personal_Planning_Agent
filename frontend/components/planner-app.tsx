@@ -1,10 +1,10 @@
 "use client"
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { CalendarDays, HeartHandshake, ListTodo, LoaderCircle, MessageCircleMore, RotateCcw, Scale, Settings2, Sparkles, SunMedium, Wallet } from "lucide-react"
+import { CalendarDays, HeartHandshake, ListTodo, LoaderCircle, MessageCircleMore, RotateCcw, Scale, Settings2, Sparkles, Star, SunMedium, Wallet } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/lib/api"
-import type { ActionSelection, AgentResponse, BodySettings, DietReview, FixedSchedule, FoodNutrition, MealDraft, MealEntry, PendingAction, Photo, Plan, Preferences, RecurringTask, Task, TodayItem, WeightRecord, WorkoutSession, WorkoutSessionDraft, WorkoutSettings, WorkoutWeek, GratitudeDraft, GratitudeEntry, LedgerDraft, LedgerEntry, LedgerSettings, AssetSnapshot, InjectionState } from "@/lib/types"
+import type { ActionSelection, AgentResponse, BodySettings, DietReview, FixedSchedule, FoodNutrition, MealDraft, MealEntry, PendingAction, Photo, Plan, Preferences, RecurringTask, Task, TodayItem, WeightRecord, WorkoutSession, WorkoutSessionDraft, WorkoutSettings, WorkoutWeek, GratitudeDraft, GratitudeEntry, BucketDraft, BucketItem, LedgerDraft, LedgerEntry, LedgerSettings, LedgerGoal, AssetSnapshot, InjectionState } from "@/lib/types"
 import { dateKey, defaultPreferences, emptyTask, formatDate, weekDays, type View } from "@/components/planner/helpers"
 import { TodayView } from "@/components/planner/today-view"
 import { TasksView } from "@/components/planner/tasks-view"
@@ -14,6 +14,7 @@ import { SettingsView } from "@/components/planner/settings-view"
 import { WeightView, type HealthTab } from "@/components/planner/weight-view"
 import { GratitudeView } from "@/components/planner/gratitude-view"
 import { LedgerView } from "@/components/planner/ledger-view"
+import { BUCKET_YEAR, BucketView } from "@/components/planner/bucket-view"
 import { PhotoSettings } from "@/components/planner/photo-settings"
 import { Polaroid } from "@/components/planner/polaroid"
 import { DdayCard } from "@/components/planner/dday-card"
@@ -21,6 +22,10 @@ import { fileToDataUrl } from "@/components/planner/photo-utils"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { Toaster } from "@/components/ui/sonner"
+
+// The owner is not using the planner chat for now. Its menu entry and shortcuts are hidden, not removed:
+// set this back to true to bring them back.
+const PLANNER_VISIBLE = false
 
 const navigation: { id: View; label: string; short?: string; tagline: string; icon: typeof SunMedium }[] = [
   { id: "today", label: "오늘", tagline: "오늘 하루를 한눈에", icon: SunMedium },
@@ -30,12 +35,13 @@ const navigation: { id: View; label: string; short?: string; tagline: string; ic
   { id: "gratitude", label: "감사일기", short: "감사", tagline: "오늘 감사한 일", icon: HeartHandshake },
   // Hidden until the backend reports that the ledger's start date has arrived.
   { id: "ledger", label: "가계부", short: "가계", tagline: "돈이 어디로 가는지", icon: Wallet },
+  { id: "bucket", label: "버킷리스트", short: "버킷", tagline: `${BUCKET_YEAR}년에 꼭 해보고 싶은 것`, icon: Star },
   { id: "agent", label: "플래너", tagline: "말로 계획하고 확인 후 적용", icon: MessageCircleMore },
   { id: "settings", label: "설정", tagline: "내 생활에 맞게", icon: Settings2 },
 ]
 
-type RefreshPart = "tasks" | "todayPlans" | "weekPlans" | "schedules" | "preferences" | "actions" | "recurring" | "todayItems" | "weekTodayItems" | "bodySettings" | "weights" | "meals" | "foods" | "dietReview" | "workoutWeek" | "workoutSettings" | "gratitude" | "ledger" | "injections" | "photos"
-const allParts: RefreshPart[] = ["tasks", "todayPlans", "weekPlans", "schedules", "preferences", "actions", "recurring", "todayItems", "weekTodayItems", "bodySettings", "weights", "meals", "foods", "dietReview", "workoutWeek", "workoutSettings", "gratitude", "ledger", "injections", "photos"]
+type RefreshPart = "tasks" | "todayPlans" | "weekPlans" | "schedules" | "preferences" | "actions" | "recurring" | "todayItems" | "weekTodayItems" | "bodySettings" | "weights" | "meals" | "foods" | "dietReview" | "workoutWeek" | "workoutSettings" | "gratitude" | "ledger" | "bucket" | "injections" | "photos"
+const allParts: RefreshPart[] = ["tasks", "todayPlans", "weekPlans", "schedules", "preferences", "actions", "recurring", "todayItems", "weekTodayItems", "bodySettings", "weights", "meals", "foods", "dietReview", "workoutWeek", "workoutSettings", "gratitude", "ledger", "bucket", "injections", "photos"]
 const noInjections: InjectionState = { records: [], interval_days: 14, next_due_date: null, postponed_weeks: 0, upcoming_dates: [] }
 
 function upsertById<T extends { id: number }>(current: T[], saved: T): T[] {
@@ -64,9 +70,12 @@ export function PlannerApp() {
   const [workoutSettings, setWorkoutSettings] = useState<WorkoutSettings>({ weekdays: [0, 2, 4, 6], strength_minutes: 30, cardio_minutes: 30 })
   const [healthTab, setHealthTab] = useState<HealthTab>("workout")
   const [gratitudeEntries, setGratitudeEntries] = useState<GratitudeEntry[]>([])
+  const [bucketItems, setBucketItems] = useState<BucketItem[]>([])
   const [ledgerEntries, setLedgerEntries] = useState<LedgerEntry[]>([])
   const [ledgerSettings, setLedgerSettings] = useState<LedgerSettings>({ start_date: "2026-12-25", active: false })
   const [assetSnapshots, setAssetSnapshots] = useState<AssetSnapshot[]>([])
+  // Null until loaded, and it stays null on a backend without the piggy-bank API.
+  const [ledgerGoal, setLedgerGoal] = useState<LedgerGoal | null>(null)
   const [injections, setInjections] = useState<InjectionState>(noInjections)
   const [photos, setPhotos] = useState<Photo[]>([])
   const [loading, setLoading] = useState(true)
@@ -98,9 +107,11 @@ export function PlannerApp() {
         parts.includes("workoutWeek") && api.workoutWeek().then(setWorkoutWeek),
         parts.includes("workoutSettings") && api.workoutSettings().then(setWorkoutSettings),
         parts.includes("gratitude") && api.gratitudeEntries().then(setGratitudeEntries),
+        parts.includes("bucket") && api.bucketItems().then(setBucketItems).catch(() => undefined),
         // A backend without the ledger yet must not break the rest of the page; the tab simply stays hidden.
         parts.includes("ledger") && Promise.all([api.ledgerSettings().then(setLedgerSettings), api.ledgerEntries().then(setLedgerEntries)]).catch(() => undefined),
         parts.includes("ledger") && api.assetSnapshots().then(setAssetSnapshots).catch(() => undefined),
+        parts.includes("ledger") && api.ledgerGoal().then(setLedgerGoal).catch(() => undefined),
         parts.includes("injections") && api.injectionState().then(setInjections).catch(() => undefined),
         parts.includes("photos") && api.photos().then(setPhotos),
       ])
@@ -387,9 +398,25 @@ export function PlannerApp() {
     try { onTodayItemSaved(await api.setDietTodayStatus(completed)); toast.success(completed ? "오늘 식단 기록을 완료했습니다." : "기록 완료를 취소했습니다.") }
     catch (error) { toast.error(error instanceof Error ? error.message : "상태를 바꾸지 못했습니다.") }
   }
+  async function addBucket(title: string) {
+    try { const saved = await api.createBucketItem({ title, year: BUCKET_YEAR, completed: false }); setBucketItems((current) => [...current, saved]); toast.success("버킷리스트에 추가했습니다.") }
+    catch (error) { toast.error(error instanceof Error ? error.message : "추가하지 못했습니다."); throw error }
+  }
+  async function saveBucket(item: BucketItem, change: Partial<BucketDraft>) {
+    try {
+      const saved = await api.updateBucketItem(item.id, { title: item.title, year: item.year, completed: item.completed, ...change })
+      setBucketItems((current) => upsertById(current, saved))
+      toast.success(change.completed === undefined ? "수정했습니다." : change.completed ? "버킷리스트 하나를 이뤘어요!" : "달성을 취소했습니다.")
+    }
+    catch (error) { toast.error(error instanceof Error ? error.message : "저장하지 못했습니다."); throw error }
+  }
+  async function removeBucket(id: number) {
+    try { await api.deleteBucketItem(id); setBucketItems((current) => current.filter((item) => item.id !== id)); toast.success("삭제했습니다.") }
+    catch (error) { toast.error(error instanceof Error ? error.message : "삭제하지 못했습니다.") }
+  }
   const sortLedger = (entries: LedgerEntry[]) => [...entries].sort((a, b) => b.entry_date.localeCompare(a.entry_date) || b.id - a.id)
   async function addLedger(value: LedgerDraft) {
-    try { const saved = await api.createLedgerEntry(value); setLedgerEntries((current) => sortLedger([...current, saved])); toast.success("가계부에 기록했습니다.") }
+    try { const saved = await api.createLedgerEntry(value); setLedgerEntries((current) => sortLedger([...current, saved])); toast.success(value.entry_type === "RESISTED" ? "참은 돈을 저금통에 넣었습니다." : "가계부에 기록했습니다.") }
     catch (error) { toast.error(error instanceof Error ? error.message : "가계부에 기록하지 못했습니다."); throw error }
   }
   async function editLedger(id: number, value: LedgerDraft) {
@@ -403,6 +430,10 @@ export function PlannerApp() {
   async function setLedgerDone(completed: boolean) {
     try { onTodayItemSaved(await api.setLedgerTodayStatus(completed)); toast.success(completed ? "오늘 가계부 작성을 완료했습니다." : "작성 완료를 취소했습니다.") }
     catch (error) { toast.error(error instanceof Error ? error.message : "상태를 바꾸지 못했습니다.") }
+  }
+  async function saveLedgerGoal(amount: number) {
+    try { setLedgerGoal(await api.saveLedgerGoal(amount)); toast.success("1년 목표를 저장했습니다.") }
+    catch (error) { toast.error(error instanceof Error ? error.message : "목표를 저장하지 못했습니다."); throw error }
   }
   // Saving or removing a payday total also settles that day's "자산 기록" prompt on the backend.
   async function saveAsset(day: string, amount: number) {
@@ -487,7 +518,7 @@ export function PlannerApp() {
     finally { setDeciding(false) }
   }
 
-  const visibleNavigation = navigation.filter((item) => item.id !== "ledger" || ledgerSettings.active)
+  const visibleNavigation = navigation.filter((item) => (item.id !== "ledger" || ledgerSettings.active) && (item.id !== "agent" || PLANNER_VISIBLE))
   const ledgerPrompt = todayItems.find((item) => item.source === "RECURRING" && item.recurrence_id === null && item.title === "가계부 쓰기")
   const dietPrompt = todayItems.find((item) => item.source === "RECURRING" && item.recurrence_id === null && item.title === "식단 기록")
   const currentLabel = navigation.find((item) => item.id === view)?.label
@@ -503,7 +534,7 @@ export function PlannerApp() {
         <span aria-hidden="true" className="select-none text-xl leading-none tracking-[0.2em]"><span className="text-[#8AB4FF]">✦</span><span className="text-[#F4A3C0]">✧</span><span className="text-[#F2C94C]">✦</span></span>
         <h1 className="font-display text-3xl leading-none text-[#2B3561] md:text-4xl">오늘의 흐름</h1>
       </div>
-      <Button onClick={() => setView("agent")} className="h-10 rounded-full bg-[#F48FB1] px-4 text-[#2B3561] shadow-[0_6px_18px_rgba(244,143,177,0.45)] hover:bg-[#F27AA5]"><Sparkles className="size-4" /><span className="hidden sm:inline">플래너에게 요청</span><span className="sm:hidden">AI 계획</span></Button>
+      {PLANNER_VISIBLE && <Button onClick={() => setView("agent")} className="h-10 rounded-full bg-[#F48FB1] px-4 text-[#2B3561] shadow-[0_6px_18px_rgba(244,143,177,0.45)] hover:bg-[#F27AA5]"><Sparkles className="size-4" /><span className="hidden sm:inline">플래너에게 요청</span><span className="sm:hidden">AI 계획</span></Button>}
     </header>
     <div className="mx-auto mt-4 w-full max-w-[1400px] px-4 md:px-8"><div className="rainbow-bar h-2 w-full rounded-full" /></div>
 
@@ -520,12 +551,13 @@ export function PlannerApp() {
         {loading && serverState === "checking" && <div role="status" aria-live="polite" className="mt-5 flex items-center gap-3 rounded-2xl border border-[#F0D3E0] bg-[#FFF2F7] px-4 py-3 text-sm text-[#4A5590]"><LoaderCircle className="size-5 shrink-0 animate-spin" /><div><p className="font-semibold">서버를 준비하는 중입니다</p><p className="mt-0.5 text-[#8A8FA8]">무료 서버가 다시 시작되는 데 최대 1~2분 정도 걸릴 수 있습니다. 이 화면에서 잠시 기다려 주세요.</p></div></div>}
         {loadError && <div role="alert" className="mt-5 flex items-center justify-between gap-3 rounded-2xl border border-[#F7C6D3] bg-[#FFF1F4] px-4 py-3 text-sm text-[#A63A5C]"><span>{loadError}</span><Button variant="ghost" size="sm" onClick={() => void initialize()}><RotateCcw />다시 시도</Button></div>}
         <div key={day} className="pt-6">
-        {view === "today" && <TodayView loading={loading} items={todayItems} plans={todayPlans} schedules={schedules.filter((item) => dateKey(item.start_datetime) === dateKey(new Date()))} weekPlans={weekPlans} tasks={tasks} openAgent={() => setView("agent")} workouts={(workoutWeek?.sessions ?? []).filter((item) => item.session_date === dateKey(new Date()))} toggleWorkout={toggleWorkout} openHealth={openHealth} openGratitude={() => setView("gratitude")} openLedger={() => setView("ledger")} todayGratitude={gratitudeEntries.filter((entry) => entry.entry_date === dateKey(new Date()))} addGratitude={addGratitude} addItem={addTodayItem} toggleItem={toggleTodayItem} togglePlan={togglePlan} toggleSchedule={toggleSchedule} removeItem={removeTodayItem} reorderItems={reorderTodayItems} />}
+        {view === "today" && <TodayView loading={loading} items={todayItems} plans={todayPlans} schedules={schedules.filter((item) => dateKey(item.start_datetime) === dateKey(new Date()))} weekPlans={weekPlans} tasks={tasks} openAgent={PLANNER_VISIBLE ? () => setView("agent") : undefined} workouts={(workoutWeek?.sessions ?? []).filter((item) => item.session_date === dateKey(new Date()))} toggleWorkout={toggleWorkout} openHealth={openHealth} openGratitude={() => setView("gratitude")} openLedger={() => setView("ledger")} todayGratitude={gratitudeEntries.filter((entry) => entry.entry_date === dateKey(new Date()))} addGratitude={addGratitude} addItem={addTodayItem} toggleItem={toggleTodayItem} togglePlan={togglePlan} toggleSchedule={toggleSchedule} removeItem={removeTodayItem} reorderItems={reorderTodayItems} />}
         {view === "tasks" && <TasksView loading={loading} tasks={tasks} todayItems={todayItems} onTaskSaved={onTaskSaved} toggleTask={toggleTask} removeTask={removeTask} addTaskToToday={addTaskToToday} />}
         {view === "week" && <WeekView loading={loading} plans={weekPlans} schedules={schedules} recurringTasks={recurringTasks} weekTodayItems={weekTodayItems} workouts={workoutWeek?.sessions ?? []} onScheduleSaved={onScheduleSaved} removeSchedule={removeSchedule} togglePlan={togglePlan} toggleSchedule={toggleSchedule} toggleTodayItem={toggleTodayItem} toggleWorkout={toggleWorkout} />}
         {view === "weight" && <WeightView key={`${bodySettings.height_cm}-${bodySettings.daily_protein_target_g}-${bodySettings.daily_calorie_target_kcal}`} loading={loading} tab={healthTab} onTabChange={setHealthTab} workoutWeek={workoutWeek} workoutSettings={workoutSettings} saveWorkout={saveWorkout} addWorkout={addWorkout} removeWorkout={removeWorkout} planWorkouts={planWorkouts} saveWorkoutSettings={saveWorkoutSettings} settings={bodySettings} records={weightRecords} meals={mealEntries} foods={foodNutrition} review={dietReview} saveWeight={saveWeight} saveHeight={saveHeight} saveTargets={saveTargets} saveMeal={saveMeal} removeMeal={removeMeal} analyzeDiet={analyzeDiet} dietPrompt={dietPrompt} setDietDone={setDietDone} injections={injections} recordInjection={recordInjection} shiftInjection={shiftInjection} removeInjection={removeInjection} />}
         {view === "gratitude" && <GratitudeView loading={loading} entries={gratitudeEntries} addEntry={addGratitude} editEntry={editGratitude} removeEntry={removeGratitude} />}
-        {view === "ledger" && <LedgerView loading={loading} entries={ledgerEntries} todayPrompt={ledgerPrompt} addEntry={addLedger} editEntry={editLedger} removeEntry={removeLedger} setTodayDone={setLedgerDone} assets={assetSnapshots} saveAsset={saveAsset} removeAsset={removeAsset} />}
+        {view === "ledger" && <LedgerView loading={loading} entries={ledgerEntries} todayPrompt={ledgerPrompt} addEntry={addLedger} editEntry={editLedger} removeEntry={removeLedger} setTodayDone={setLedgerDone} assets={assetSnapshots} saveAsset={saveAsset} removeAsset={removeAsset} goal={ledgerGoal} saveGoal={saveLedgerGoal} />}
+        {view === "bucket" && <BucketView loading={loading} items={bucketItems} addItem={addBucket} saveItem={saveBucket} removeItem={removeBucket} />}
         {view === "agent" && <AgentView loading={loading} message={message} setMessage={setMessage} sending={sending} agentError={agentError} latestResponse={latestResponse} actions={actions} deciding={deciding} sendMessage={sendMessage} decide={decide} />}
         {view === "settings" && <><SettingsView loading={loading} recurringTasks={recurringTasks} preferences={preferences} setPreferences={setPreferences} onRecurringSaved={onRecurringSaved} toggleRecurringTask={toggleRecurringTask} removeRecurringTask={removeRecurringTask} savePreferences={savePreferences} /><PhotoSettings photos={photos} addPhoto={addPhoto} updateCaption={updatePhotoCaption} movePhoto={movePhoto} removePhoto={removePhoto} /></>}
         </div>

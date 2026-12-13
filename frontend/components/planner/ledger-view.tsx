@@ -2,10 +2,11 @@
 
 import { FormEvent, useMemo, useRef, useState } from "react"
 import { ChartLine, Check, ChevronLeft, ChevronRight, Landmark, Pencil, PiggyBank, Plus, Save, Trash2, Undo2, Wallet, X } from "lucide-react"
-import type { AssetSnapshot, LedgerDraft, LedgerEntry, LedgerEntryType, LedgerNecessity, TodayItem } from "@/lib/types"
+import type { AssetSnapshot, LedgerDraft, LedgerEntry, LedgerEntryType, LedgerGoal, LedgerNecessity, TodayItem } from "@/lib/types"
 import { dateKey } from "@/components/planner/helpers"
 import { LedgerCharts } from "@/components/planner/ledger-charts"
-import { PAY_DAY, cycleEnd, cycleStart, dayLabel, won } from "@/components/planner/ledger-utils"
+import { PAY_DAY, cycleEnd, cycleStart, dayLabel, formatDigits, won } from "@/components/planner/ledger-utils"
+import { PiggyBank as PiggyBankCard, type PiggyBurst } from "@/components/planner/piggy-bank"
 import { LoadingCards } from "@/components/planner/shared"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
@@ -14,12 +15,14 @@ import { Input } from "@/components/ui/input"
 const MAX_AMOUNT = 1_000_000_000
 const MAX_ASSET = 1_000_000_000_000
 
-const typeOrder: LedgerEntryType[] = ["EXPENSE", "INCOME", "SAVING"]
+const typeOrder: LedgerEntryType[] = ["EXPENSE", "INCOME", "SAVING", "RESISTED"]
 // "sign" is what the amount shows in the list; savings are set aside rather than spent, so they carry none.
-const typeMeta: Record<LedgerEntryType, { label: string; placeLabel: string; placeholder: string; chip: string; amount: string; sign: string }> = {
-  EXPENSE: { label: "지출", placeLabel: "사용처", placeholder: "예: 점심 식사, 편의점, 택시", chip: "bg-[#F3EFF7] text-[#5A6185]", amount: "text-[#2B3561]", sign: "-" },
-  INCOME: { label: "수입", placeLabel: "들어온 곳", placeholder: "예: 월급, 중고 판매", chip: "bg-[#E4EEFF] text-[#3F5FA8]", amount: "text-[#3F5FA8]", sign: "+" },
-  SAVING: { label: "저축·투자", placeLabel: "넣은 곳", placeholder: "예: 적금, 주식, 연금저축", chip: "bg-[#DDF3E4] text-[#2F7A4F]", amount: "text-[#2F7A4F]", sign: "" },
+const typeMeta: Record<LedgerEntryType, { label: string; short: string; placeLabel: string; amountLabel: string; placeholder: string; chip: string; amount: string; sign: string }> = {
+  EXPENSE: { label: "지출", short: "지출", placeLabel: "사용처", amountLabel: "금액", placeholder: "예: 점심 식사, 편의점, 택시", chip: "bg-[#F3EFF7] text-[#5A6185]", amount: "text-[#2B3561]", sign: "-" },
+  INCOME: { label: "수입", short: "수입", placeLabel: "들어온 곳", amountLabel: "금액", placeholder: "예: 월급, 중고 판매", chip: "bg-[#E4EEFF] text-[#3F5FA8]", amount: "text-[#3F5FA8]", sign: "+" },
+  SAVING: { label: "저축·투자", short: "저축", placeLabel: "넣은 곳", amountLabel: "금액", placeholder: "예: 적금, 주식, 연금저축", chip: "bg-[#DDF3E4] text-[#2F7A4F]", amount: "text-[#2F7A4F]", sign: "" },
+  // A purchase that was wanted but skipped: no money moved, so it is kept out of every total except the piggy bank.
+  RESISTED: { label: "절제", short: "절제", placeLabel: "사고 싶었던 것", amountLabel: "참은 금액", placeholder: "예: 배달 야식, 새 운동화, 택시", chip: "bg-[#FFF1CC] text-[#8A6A12]", amount: "text-[#B7791F]", sign: "" },
 }
 
 const necessityOrder: LedgerNecessity[] = ["ESSENTIAL", "FLEXIBLE", "AVOIDABLE"]
@@ -30,12 +33,12 @@ const necessityMeta: Record<LedgerNecessity, { label: string; hint: string; chip
 }
 
 const sumOf = (items: LedgerEntry[], type: LedgerEntryType) => items.reduce((sum, entry) => entry.entry_type === type ? sum + entry.amount : sum, 0)
-const formatDigits = (digits: string) => digits ? new Intl.NumberFormat("ko-KR").format(Number(digits)) : ""
 
-export function LedgerView({ loading, entries, assets, todayPrompt, addEntry, editEntry, removeEntry, setTodayDone, saveAsset, removeAsset }: {
+export function LedgerView({ loading, entries, assets, goal, todayPrompt, addEntry, editEntry, removeEntry, setTodayDone, saveAsset, removeAsset, saveGoal }: {
   loading: boolean
   entries: LedgerEntry[]
   assets: AssetSnapshot[]
+  goal: LedgerGoal | null
   todayPrompt: TodayItem | undefined
   addEntry: (value: LedgerDraft) => Promise<void>
   editEntry: (id: number, value: LedgerDraft) => Promise<void>
@@ -43,6 +46,7 @@ export function LedgerView({ loading, entries, assets, todayPrompt, addEntry, ed
   setTodayDone: (completed: boolean) => Promise<void>
   saveAsset: (day: string, amount: number) => Promise<void>
   removeAsset: (id: number) => Promise<void>
+  saveGoal: (amount: number) => Promise<void>
 }) {
   const today = dateKey(new Date())
   const formRef = useRef<HTMLFormElement>(null)
@@ -57,6 +61,7 @@ export function LedgerView({ loading, entries, assets, todayPrompt, addEntry, ed
   const [settling, setSettling] = useState(false)
   const [offset, setOffset] = useState(0)
   const [showCharts, setShowCharts] = useState(false)
+  const [burst, setBurst] = useState<PiggyBurst | null>(null)
 
   const amount = Number(amountDigits || 0)
   const canSave = place.trim().length > 0 && amount > 0 && amount <= MAX_AMOUNT && (entryType !== "EXPENSE" || necessity !== null)
@@ -68,7 +73,7 @@ export function LedgerView({ loading, entries, assets, todayPrompt, addEntry, ed
   const summary = useMemo(() => {
     const byLevel: Record<LedgerNecessity, number> = { ESSENTIAL: 0, FLEXIBLE: 0, AVOIDABLE: 0 }
     for (const entry of period) if (entry.entry_type === "EXPENSE" && entry.necessity) byLevel[entry.necessity] += entry.amount
-    return { income: sumOf(period, "INCOME"), expense: sumOf(period, "EXPENSE"), saving: sumOf(period, "SAVING"), byLevel, reducible: byLevel.FLEXIBLE + byLevel.AVOIDABLE }
+    return { income: sumOf(period, "INCOME"), expense: sumOf(period, "EXPENSE"), saving: sumOf(period, "SAVING"), resisted: sumOf(period, "RESISTED"), resistedCount: period.filter((entry) => entry.entry_type === "RESISTED").length, byLevel, reducible: byLevel.FLEXIBLE + byLevel.AVOIDABLE }
   }, [period])
   const days = useMemo(() => {
     const groups = new Map<string, LedgerEntry[]>()
@@ -79,7 +84,7 @@ export function LedgerView({ loading, entries, assets, todayPrompt, addEntry, ed
   const totalsText = (items: LedgerEntry[], always: LedgerEntryType | null) => typeOrder
     .map((type) => ({ type, total: sumOf(items, type) }))
     .filter(({ type, total }) => total > 0 || type === always)
-    .map(({ type, total }) => `${type === "SAVING" ? "저축" : typeMeta[type].label} ${won(total)}`).join(" · ")
+    .map(({ type, total }) => `${typeMeta[type].short} ${won(total)}`).join(" · ")
   const share = (value: number) => summary.expense ? Math.round(value / summary.expense * 100) : 0
   // Money still on hand: what came in, minus what was spent and what was set aside.
   const balance = summary.income - summary.expense - summary.saving
@@ -87,6 +92,11 @@ export function LedgerView({ loading, entries, assets, todayPrompt, addEntry, ed
   // The payday total belongs to the first day of the cycle being shown.
   const cycleAsset = assets.find((item) => item.snapshot_date === start)
   const previousAsset = assets.filter((item) => item.snapshot_date < start).at(-1)
+  // The piggy bank adds up what was resisted during the goal year in progress, not the pay cycle on screen.
+  const piggy = useMemo(() => {
+    const kept = goal ? entries.filter((entry) => entry.entry_type === "RESISTED" && entry.entry_date >= goal.period_start && entry.entry_date <= goal.period_end) : []
+    return { saved: kept.reduce((sum, entry) => sum + entry.amount, 0), count: kept.length }
+  }, [entries, goal])
 
   function resetForm() { setPlace(""); setAmountDigits(""); setNecessity(null); setEditingId(null) }
 
@@ -97,7 +107,14 @@ export function LedgerView({ loading, entries, assets, todayPrompt, addEntry, ed
     setSaving(true)
     try {
       if (editingId !== null) await editEntry(editingId, draft)
-      else await addEntry(draft)
+      else {
+        await addEntry(draft)
+        // A new skipped purchase inside the goal year drops a coin, with confetti when it first reaches the goal.
+        if (goal && draft.entry_type === "RESISTED" && draft.entry_date >= goal.period_start && draft.entry_date <= goal.period_end) {
+          const target = goal.target_amount
+          setBurst((previous) => ({ key: (previous?.key ?? 0) + 1, amount: draft.amount, reached: target !== null && piggy.saved < target && piggy.saved + draft.amount >= target }))
+        }
+      }
       resetForm()
     } catch {
       // The failure toast was already shown; keep the form so the entry can be retried.
@@ -129,6 +146,8 @@ export function LedgerView({ loading, entries, assets, todayPrompt, addEntry, ed
       <Button type="button" variant={showCharts ? "default" : "outline"} aria-pressed={showCharts} onClick={() => setShowCharts(!showCharts)} className={`h-10 rounded-full ${showCharts ? "bg-[#2B3561] hover:bg-[#3A4578]" : ""}`}><ChartLine />{showCharts ? "그래프 닫기" : "그래프로 보기"}</Button>
     </div>
 
+    {goal && <PiggyBankCard target={goal.target_amount} periodStart={goal.period_start} periodEnd={goal.period_end} saved={piggy.saved} count={piggy.count} burst={burst} saveGoal={saveGoal} />}
+
     {showCharts && <LedgerCharts assets={assets} entries={entries} today={today} />}
 
     <div className="grid gap-6 lg:grid-cols-[minmax(300px,0.8fr)_minmax(0,1.2fr)]">
@@ -136,13 +155,14 @@ export function LedgerView({ loading, entries, assets, todayPrompt, addEntry, ed
         <form ref={formRef} onSubmit={submit} className="scroll-mt-4 rounded-[1.35rem] border border-[#F0D3E0] bg-white p-5 shadow-[0_8px_24px_rgba(34,64,53,0.08)] sm:p-6">
           <h3 className="flex items-center gap-2 font-bold text-[#2F3660]"><Wallet className="size-5 text-[#E85D8E]" />{editingId !== null ? "기록 수정" : "가계부 쓰기"}</h3>
 
-          <div role="radiogroup" aria-label="지출, 수입 또는 저축·투자" className="mt-5 grid grid-cols-3 gap-1 rounded-2xl bg-[#F6F2F9] p-1">
-            {typeOrder.map((type) => <button key={type} type="button" role="radio" aria-checked={entryType === type} onClick={() => setEntryType(type)} className={`h-11 rounded-xl text-sm font-semibold transition ${entryType === type ? "bg-white text-[#2B3561] shadow-sm" : "text-[#8A8FA8] hover:text-[#4A5590]"}`}>{typeMeta[type].label}</button>)}
+          {/* Four choices share a narrow column, so each shows its short name and announces the full one. */}
+          <div role="radiogroup" aria-label="지출, 수입, 저축·투자 또는 절제" className="mt-5 grid grid-cols-4 gap-1 rounded-2xl bg-[#F6F2F9] p-1">
+            {typeOrder.map((type) => <button key={type} type="button" role="radio" aria-label={typeMeta[type].label} aria-checked={entryType === type} onClick={() => setEntryType(type)} className={`h-11 whitespace-nowrap rounded-xl text-[0.8rem] font-semibold transition sm:text-sm ${entryType === type ? "bg-white text-[#2B3561] shadow-sm" : "text-[#8A8FA8] hover:text-[#4A5590]"}`}>{typeMeta[type].short}</button>)}
           </div>
 
           <label className="mt-4 grid gap-1.5 text-sm font-medium">날짜<Input required type="date" max={today} value={entryDate} onChange={(event) => setEntryDate(event.target.value)} className="h-11" /></label>
           <label className="mt-4 grid gap-1.5 text-sm font-medium">{typeMeta[entryType].placeLabel}<Input required autoComplete="off" maxLength={120} value={place} onChange={(event) => setPlace(event.target.value)} placeholder={typeMeta[entryType].placeholder} className="h-11 text-base" /></label>
-          <label className="mt-4 grid gap-1.5 text-sm font-medium">금액<span className="relative"><Input required inputMode="numeric" autoComplete="off" value={formatDigits(amountDigits)} onChange={(event) => setAmountDigits(event.target.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, 10))} placeholder="0" className="h-11 pr-9 text-right text-base tabular-nums" /><span className="pointer-events-none absolute inset-y-0 right-3 grid place-items-center text-sm text-[#8A8FA8]">원</span></span></label>
+          <label className="mt-4 grid gap-1.5 text-sm font-medium">{typeMeta[entryType].amountLabel}<span className="relative"><Input required inputMode="numeric" autoComplete="off" value={formatDigits(amountDigits)} onChange={(event) => setAmountDigits(event.target.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, 10))} placeholder="0" className="h-11 pr-9 text-right text-base tabular-nums" /><span className="pointer-events-none absolute inset-y-0 right-3 grid place-items-center text-sm text-[#8A8FA8]">원</span></span></label>
           {amount > MAX_AMOUNT && <p role="alert" className="mt-1 text-xs text-[#C0456B]">금액은 10억 원 이하로 입력해 주세요.</p>}
 
           {entryType === "EXPENSE" && <fieldset className="mt-4">
@@ -155,10 +175,11 @@ export function LedgerView({ loading, entries, assets, todayPrompt, addEntry, ed
             </div>
           </fieldset>}
           {entryType === "SAVING" && <p className="mt-4 rounded-xl bg-[#F1F8F3] px-3 py-2 text-xs leading-5 text-[#2F7A4F]">적금·예금·주식·연금처럼 모아 두려고 옮긴 돈입니다. 지출로 세지 않고 따로 집계합니다.</p>}
+          {entryType === "RESISTED" && <p className="mt-4 rounded-xl bg-[#FFF8E1] px-3 py-2 text-xs leading-5 text-[#8A6A12]">사고 싶었지만 참은 것과 그 값을 적어요. 실제로 쓴 돈이 아니라서 지출·수입에는 넣지 않고, 위쪽 절제 저금통에 쌓입니다.</p>}
 
           <div className="mt-5 flex gap-2">
             {editingId !== null && <Button type="button" variant="outline" onClick={resetForm} className="h-11"><X />취소</Button>}
-            <Button type="submit" disabled={saving || !canSave} className="h-11 flex-1 bg-[#2B3561] hover:bg-[#3A4578]">{editingId !== null ? <Save /> : <Plus />}{saving ? "저장 중" : editingId !== null ? "수정 저장" : "기록 추가"}</Button>
+            <Button type="submit" disabled={saving || !canSave} className="h-11 flex-1 bg-[#2B3561] hover:bg-[#3A4578]">{editingId !== null ? <Save /> : <Plus />}{saving ? "저장 중" : editingId !== null ? "수정 저장" : entryType === "RESISTED" ? "저금통에 넣기" : "기록 추가"}</Button>
           </div>
         </form>
 
@@ -187,6 +208,7 @@ export function LedgerView({ loading, entries, assets, todayPrompt, addEntry, ed
             <div className={`${tile} bg-[#DDF3E4]`}><p className="flex items-center gap-1 text-xs font-semibold text-[#2F7A4F]"><PiggyBank className="size-3.5" />저축·투자</p><p className={`${tileAmount} text-[#2B3561]`}>{won(summary.saving)}</p></div>
             <div className={`${tile} bg-[#E8E3FB]`}><p className="text-xs font-semibold text-[#5B4EA8]">남은 돈</p><p className={`${tileAmount} ${balance < 0 ? "text-[#C0456B]" : "text-[#2B3561]"}`}>{balance < 0 ? "-" : ""}{won(Math.abs(balance))}</p></div>
           </div>
+          {summary.resistedCount > 0 && <div className="mt-2 flex items-center justify-between gap-3 rounded-2xl bg-[#FFF1CC] px-4 py-3"><p className="text-xs font-semibold text-[#8A6A12]">참은 소비 {summary.resistedCount}번</p><p className="whitespace-nowrap text-lg font-bold tabular-nums text-[#2B3561]">{won(summary.resisted)}</p></div>}
           <p className="mt-2 text-xs text-[#8A8FA8]">남은 돈 = 수입 − 지출 − 저축·투자{summary.income > 0 && ` · 수입의 ${savingRate}%를 저축·투자했습니다`}</p>
 
           <AssetCard key={`${start}:${cycleAsset?.amount ?? "none"}`} day={start} current={cycleAsset} previous={previousAsset} saveAsset={saveAsset} removeAsset={removeAsset} />

@@ -5,7 +5,7 @@ from datetime import date, datetime, time, timedelta
 
 from app import database as db
 from app.errors import ConflictError
-from app.inputs import BodySettingsInput, ManualPlanInput, MealEntryInput, RecurringTaskInput, ScheduleInput, TodayItemInput, WeightRecordInput, WorkoutSessionInput, WorkoutSettingsInput, GratitudeEntryInput, LedgerEntryInput, AssetSnapshotInput, InjectionRecordInput, InjectionShiftInput, PhotoInput, PhotoCaptionInput
+from app.inputs import BodySettingsInput, ManualPlanInput, MealEntryInput, RecurringTaskInput, ScheduleInput, TodayItemInput, WeightRecordInput, WorkoutSessionInput, WorkoutSettingsInput, GratitudeEntryInput, BucketItemInput, LedgerEntryInput, LedgerGoalInput, AssetSnapshotInput, InjectionRecordInput, InjectionShiftInput, PhotoInput, PhotoCaptionInput
 from app.diet import DietAnalysis
 from app.workout import MUSCLE_GROUP_LABELS, WorkoutPlan
 from app.models import Proposal, Task
@@ -31,6 +31,28 @@ def ledger_start_date():
         return date.fromisoformat(raw) if raw else DEFAULT_LEDGER_START_DATE
     except ValueError:
         return DEFAULT_LEDGER_START_DATE
+
+
+def ledger_goal_period(today):
+    """The piggy-bank year containing ``today``.
+
+    Years run from the ledger's start day to the day before its next
+    anniversary (25 December to 24 December by default), which matches twelve
+    pay cycles. Before the ledger opens, the first year is returned.
+    """
+    start = ledger_start_date()
+
+    def anniversary(year):
+        try:
+            return start.replace(year=year)
+        except ValueError:  # a 29 February start in a common year
+            return date(year, 2, 28)
+
+    begin = anniversary(today.year)
+    if begin > today:
+        begin = anniversary(today.year - 1)
+    begin = max(begin, start)
+    return begin, anniversary(begin.year + 1) - timedelta(days=1)
 
 
 # Daily nudge to log meals; like the ledger it is settled only by an explicit
@@ -942,9 +964,59 @@ class DatabasePlanningService:
             repository.delete(db.gratitude_entries, identifier)
             self._sync_gratitude_prompt(repository, row["entry_date"])
 
+    @staticmethod
+    def _bucket_row(row):
+        return {**json_row(row), "completed": row["completed_on"] is not None}
+
+    def list_bucket_items(self):
+        with self.database.transaction() as repository:
+            rows = repository.list(db.bucket_items)
+            return [self._bucket_row(row) for row in sorted(rows, key=lambda item: (item["year"], item["id"]))]
+
+    def save_bucket_item(self, value: BucketItemInput, identifier=None):
+        value = BucketItemInput.model_validate(value.model_dump())
+        now = self.current_time()
+        with self.database.transaction(write=True) as repository:
+            existing = repository.get(db.bucket_items, identifier) if identifier is not None else None
+            # The day it was first ticked off is kept when the title is edited later.
+            achieved = (existing["completed_on"] if existing else None) or now.date()
+            values = {
+                "year": value.year,
+                "title": value.title,
+                "completed_on": achieved if value.completed else None,
+                "created_at": existing["created_at"] if existing else now,
+                "updated_at": now,
+            }
+            row = (repository.update(db.bucket_items, identifier, values) if existing
+                   else repository.insert(db.bucket_items, values))
+            return self._bucket_row(row)
+
+    def delete_bucket_item(self, identifier):
+        with self.database.transaction(write=True) as repository:
+            repository.get(db.bucket_items, identifier)
+            repository.delete(db.bucket_items, identifier)
+
     def get_ledger_settings(self):
         start = ledger_start_date()
         return {"start_date": start.isoformat(), "active": self.current_time().date() >= start}
+
+    def _ledger_goal_state(self, row):
+        begin, end = ledger_goal_period(self.current_time().date())
+        return {"target_amount": row["target_amount"] if row else None,
+                "period_start": begin.isoformat(), "period_end": end.isoformat()}
+
+    def get_ledger_goal(self):
+        with self.database.transaction() as repository:
+            rows = repository.list(db.ledger_goal)
+            return self._ledger_goal_state(rows[0] if rows else None)
+
+    def save_ledger_goal(self, value: LedgerGoalInput):
+        value = LedgerGoalInput.model_validate(value.model_dump())
+        values = {"target_amount": value.target_amount, "updated_at": self.current_time()}
+        with self.database.transaction(write=True) as repository:
+            row = (repository.update(db.ledger_goal, 1, values) if repository.list(db.ledger_goal)
+                   else repository.insert(db.ledger_goal, {"id": 1, **values}))
+            return self._ledger_goal_state(row)
 
     def list_ledger_entries(self):
         with self.database.transaction() as repository:

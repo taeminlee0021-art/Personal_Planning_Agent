@@ -1,4 +1,4 @@
-import type { ActionSelection, AgentResponse, BodySettings, DietReview, FixedSchedule, FoodNutrition, MealDraft, MealEntry, PendingAction, Photo, PhotoDraft, Plan, Preferences, RecurringTask, RecurringTaskDraft, ScheduleDraft, Task, TaskDraft, TodayItem, WeightRecord, WorkoutSession, WorkoutSessionDraft, WorkoutSettings, WorkoutWeek, GratitudeEntry, GratitudeDraft, LedgerDraft, LedgerEntry, LedgerSettings, AssetSnapshot, InjectionState } from "@/lib/types"
+import type { ActionSelection, AgentResponse, BodySettings, DietReview, FixedSchedule, FoodNutrition, MealDraft, MealEntry, PendingAction, Photo, PhotoDraft, Plan, Preferences, RecurringTask, RecurringTaskDraft, ScheduleDraft, Task, TaskDraft, TodayItem, WeightRecord, WorkoutSession, WorkoutSessionDraft, WorkoutSettings, WorkoutWeek, GratitudeEntry, GratitudeDraft, BucketDraft, BucketItem, LedgerDraft, LedgerEntry, LedgerSettings, LedgerGoal, AssetSnapshot, InjectionState } from "@/lib/types"
 
 export class ApiError extends Error {
   constructor(message: string, public status: number) {
@@ -60,11 +60,17 @@ export const api = {
   createGratitudeEntry: (value: GratitudeDraft) => request<GratitudeEntry>("/gratitude", { method: "POST", body: JSON.stringify(value) }),
   updateGratitudeEntry: (id: number, value: GratitudeDraft) => request<GratitudeEntry>(`/gratitude/${id}`, { method: "PUT", body: JSON.stringify(value) }),
   deleteGratitudeEntry: (id: number) => request<void>(`/gratitude/${id}`, { method: "DELETE" }),
+  bucketItems: () => request<BucketItem[]>("/bucket-list"),
+  createBucketItem: (value: BucketDraft) => request<BucketItem>("/bucket-list", { method: "POST", body: JSON.stringify(value) }),
+  updateBucketItem: (id: number, value: BucketDraft) => request<BucketItem>(`/bucket-list/${id}`, { method: "PUT", body: JSON.stringify(value) }),
+  deleteBucketItem: (id: number) => request<void>(`/bucket-list/${id}`, { method: "DELETE" }),
   ledgerSettings: () => request<LedgerSettings>("/ledger/settings"),
   ledgerEntries: () => request<LedgerEntry[]>("/ledger"),
   createLedgerEntry: (value: LedgerDraft) => request<LedgerEntry>("/ledger", { method: "POST", body: JSON.stringify(value) }),
   updateLedgerEntry: (id: number, value: LedgerDraft) => request<LedgerEntry>(`/ledger/${id}`, { method: "PUT", body: JSON.stringify(value) }),
   deleteLedgerEntry: (id: number) => request<void>(`/ledger/${id}`, { method: "DELETE" }),
+  ledgerGoal: () => request<LedgerGoal>("/ledger/goal"),
+  saveLedgerGoal: (target_amount: number) => request<LedgerGoal>("/ledger/goal", { method: "PUT", body: JSON.stringify({ target_amount }) }),
   assetSnapshots: () => request<AssetSnapshot[]>("/ledger/assets"),
   saveAssetSnapshot: (snapshot_date: string, amount: number) => request<AssetSnapshot>("/ledger/assets", { method: "PUT", body: JSON.stringify({ snapshot_date, amount }) }),
   deleteAssetSnapshot: (id: number) => request<void>(`/ledger/assets/${id}`, { method: "DELETE" }),

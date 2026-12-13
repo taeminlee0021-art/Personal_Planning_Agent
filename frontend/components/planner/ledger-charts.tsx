@@ -12,7 +12,8 @@ const flowConfig = {
   expense: { label: "지출", color: "#F48FB1" },
   saving: { label: "저축·투자", color: "#7CC79A" },
 } satisfies ChartConfig
-const flowKey = { INCOME: "income", EXPENSE: "expense", SAVING: "saving" } as const
+// Skipped purchases moved no money, so they stay out of the flow chart.
+const flowKey = { INCOME: "income", EXPENSE: "expense", SAVING: "saving", RESISTED: null } as const
 const CYCLES = 6
 const MAX_ASSET_POINTS = 24
 
@@ -23,7 +24,10 @@ export function LedgerCharts({ assets, entries, today }: { assets: AssetSnapshot
   const flowData = useMemo(() => Array.from({ length: CYCLES }, (_, index) => {
     const start = cycleStart(today, index - CYCLES + 1)
     const totals = { label: `${Number(start.slice(5, 7))}월 주기`, income: 0, expense: 0, saving: 0 }
-    for (const entry of entries) if (cycleStart(entry.entry_date, 0) === start) totals[flowKey[entry.entry_type]] += entry.amount
+    for (const entry of entries) {
+      const key = flowKey[entry.entry_type]
+      if (key && cycleStart(entry.entry_date, 0) === start) totals[key] += entry.amount
+    }
     return totals
   }), [entries, today])
   const hasFlow = flowData.some((item) => item.income + item.expense + item.saving > 0)

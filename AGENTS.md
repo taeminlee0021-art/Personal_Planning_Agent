@@ -2158,3 +2158,100 @@ statements that the responsive frontend is absent. Phase 7 has not been started.
   (ledger page, diet "기록 완료" card, gratitude checklist fix). The ChatGPT
   Sites frontend still needs the owner's Codex publish from main. Not yet
   confirmed by the owner in the live app.
+
+- The owner confirmed the release in the live app on 2026-12-10.
+
+## 2026-12-13 - Local draft: resisted purchases and the yearly piggy bank
+
+- Request: also record things the owner wanted to buy but held back from, and
+  show a yearly goal against progress as "xx / xxx" like a piggy bank, with
+  effects. Local draft only: no commit, push or deploy.
+- Backend: `ledger_entries.entry_type` gained `RESISTED` (no necessity level).
+  The type CHECK is now named `ck_ledger_entries_entry_type`; because the
+  table already exists in production with the three-value CHECK, startup runs
+  `_migrate_ledger_entry_types`: PostgreSQL drops the old constraint by its
+  reflected name and adds the named one, SQLite rebuilds the table from the
+  current definition keeping rows, ids, the autoincrement counter and the date
+  index. It does nothing once the CHECK mentions RESISTED. New singleton
+  `ledger_goal` (target 1..1 trillion won) with `GET/PUT /api/ledger/goal`,
+  which returns `{target_amount | null, period_start, period_end}`.
+- The goal year runs from the ledger start day to the day before its next
+  anniversary (2026-12-25 to 2027-12-24 by default, twelve pay cycles), and
+  the first year is returned before the ledger opens (`ledger_goal_period`).
+  A new year starts from zero with the same target.
+- Frontend: fourth type "절제" in the ledger form (labels 사고 싶었던 것 / 참은
+  금액, button "저금통에 넣기"; the toggle shows short names because four
+  choices share a narrow column). Resisted amounts are excluded from income,
+  expense, savings, "남은 돈" and the flow chart; the cycle summary shows a
+  "참은 소비 n번" row when there is one. New `piggy-bank.tsx` card above the
+  form: an SVG pig whose fill rises with the ratio, "saved / target원", a
+  progress bar, percent, count and remaining amount, with an inline goal form.
+  The sum is computed in the browser from entries inside the goal year.
+- Effects (CSS keyframes in `globals.css`, off under prefers-reduced-motion):
+  the fill ripples; adding a resisted entry scrolls the card into view, drops
+  one to three coins by amount, bumps the pig, floats "+amount" and rolls the
+  number up; the entry that first reaches the goal throws confetti. Editing or
+  deleting entries updates the numbers without effects.
+- Verification: 249 backend tests passed (6 new in test_ledger.py, including
+  the SQLite rebuild of a legacy table and a faked PostgreSQL path that
+  asserts the exact DROP/ADD statements); frontend tsc, ESLint and the Vinext
+  production build passed; the Cloudflare deploy dry run passed (1411 KiB,
+  only the BACKEND_API_URL binding). Local browser smoke on the throwaway
+  preview database: the existing 14 entries survived the migration, goal save,
+  three resisted entries with coin, count-up and confetti animations running,
+  and no horizontal scroll at 375, 768, 1024 and 1400 px.
+- Not verified: the PostgreSQL migration against a real server (no local
+  PostgreSQL; only the generated statements are tested). Production
+  `ledger_entries` is expected to be empty until 2026-12-25, and a failed
+  startup would leave the previous Render deploy serving. Take a Neon backup
+  branch before deploying this, as on 2026-10-01.
+- Assumptions to confirm: only resisted entries fill the piggy bank (savings
+  do not); the goal is an amount in won, not a count; the year follows the
+  ledger start day rather than the calendar year; one goal for every year.
+
+## 2026-12-13 - Local draft: 2027 bucket list menu, planner menu hidden
+
+- Request, same day as the piggy-bank draft and also local only: add a menu
+  for a 2027 bucket list, and hide the planner because it is not being used.
+- Backend: new `bucket_items` table (year, title up to 120 chars, nullable
+  `completed_on`, timestamps) with `GET/POST /api/bucket-list` and
+  `PUT/DELETE /api/bucket-list/{id}`. Input is `{title, year (default 2027,
+  2000-2100), completed}`; ticking an item stores the current Asia/Seoul date,
+  a later rename keeps that date and reopening clears it. New table only.
+- Frontend: new 버킷리스트 view (`bucket-view.tsx`, `BUCKET_YEAR = 2027`) with
+  an "achieved / total" card and progress bar, an add form, a numbered list of
+  open items and a separate "이룬 것" list with the achieved date; inline
+  rename, guarded delete and a small stamp animation on the date chip. The
+  navigation entry sits after 가계부 (mobile label 버킷).
+- Planner hidden, not removed: `PLANNER_VISIBLE = false` in `planner-app.tsx`
+  drops the 플래너 navigation entry, the header "플래너에게 요청" button and the
+  two Today shortcuts (`openAgent` became optional). `AgentView`, its state and
+  the backend Agent and approval APIs are untouched, so setting the flag to
+  true restores everything. Pending Agent actions, if any, are not reachable
+  from the UI while it is hidden.
+- Verification: 252 backend tests passed (3 new in test_bucket_list.py);
+  frontend tsc, ESLint and the Vinext production build passed. Local browser
+  smoke on the preview database: no planner entry or button anywhere, add,
+  achieve and list behaviour, and no horizontal scroll at 375 and 1400 px with
+  eight mobile navigation items.
+- Assumptions to confirm: one list for 2027 only (the year is stored, so more
+  years can be added later); no categories, notes or ordering; the bucket
+  list is visible immediately rather than from a start date.
+
+## 2026-12-13 - Piggy bank, bucket list and hidden planner: release candidate
+
+- The owner reviewed both local drafts and asked to deploy them together.
+- Release verification: 252 backend tests passed on Python 3.12; frontend tsc,
+  ESLint and the Vinext production build passed; `deploy-cloudflare.mjs
+  --skip-build --dry-run` passed with only the BACKEND_API_URL binding
+  (1419 KiB upload, 418 KiB gzip); the secret-pattern scan of the change found
+  nothing.
+- Production impact: two new tables created on startup (`ledger_goal`,
+  `bucket_items`) and one constraint change on the existing `ledger_entries`
+  table (the entry-type CHECK is dropped and re-added with RESISTED inside one
+  transaction; no row is rewritten). The bucket list menu appears right after
+  the Worker deploy; the piggy bank appears with the ledger from 2026-12-25.
+- Deployment order: push main, take a Neon backup branch, deploy Render
+  `personal-planning-agent-api-64ij` manually, confirm `/api/bucket-list` and
+  `/api/ledger/goal` in OpenAPI and the new CHECK in PostgreSQL, then the owner
+  runs the Worker deploy from PowerShell.

@@ -6,11 +6,11 @@ from app.api.schemas import (
     AgentMessage, AgentResponse, BodySettingsResponse, DietReviewResponse, EmptyDecision, ErrorResponse, FoodNutritionResponse, MealEntryResponse, PlanResponse, PlanStatusUpdate, PreferencesResponse,
     RecurringTaskResponse, ScheduleResponse, ScheduleStatusUpdate, TaskCreate, TaskUpdate, TodayItemResponse,
     TodayItemsReorder, TodayItemUpdate, WeightRecordResponse, WorkoutSessionResponse, WorkoutSettingsResponse, WorkoutWeekResponse, GratitudeEntryResponse, PhotoResponse,
-    TodayPromptStatusUpdate, LedgerEntryResponse, LedgerSettingsResponse,
-    AssetSnapshotResponse, InjectionStateResponse,
+    TodayPromptStatusUpdate, LedgerEntryResponse, LedgerSettingsResponse, LedgerGoalResponse,
+    AssetSnapshotResponse, InjectionStateResponse, BucketItemResponse,
 )
 from app.actions import ActionResponse, ActionService, ApprovalSelection
-from app.inputs import BodySettingsInput, MealEntryInput, RecurringTaskInput, ScheduleInput, TodayItemInput, WeightRecordInput, WorkoutSessionInput, WorkoutSettingsInput, GratitudeEntryInput, LedgerEntryInput, AssetSnapshotInput, InjectionRecordInput, InjectionShiftInput, PhotoInput, PhotoCaptionInput, PhotosReorderInput
+from app.inputs import BodySettingsInput, MealEntryInput, RecurringTaskInput, ScheduleInput, TodayItemInput, WeightRecordInput, WorkoutSessionInput, WorkoutSettingsInput, GratitudeEntryInput, BucketItemInput, LedgerEntryInput, LedgerGoalInput, AssetSnapshotInput, InjectionRecordInput, InjectionShiftInput, PhotoInput, PhotoCaptionInput, PhotosReorderInput
 from app.models import Task
 from app.planning import Preferences
 from app.storage_service import DatabasePlanningService
@@ -316,6 +316,27 @@ def delete_asset_snapshot(identifier: Identifier, service: Service):
     return Response(status_code=204)
 
 
+@router.get("/bucket-list", response_model=list[BucketItemResponse], tags=["Bucket list"])
+def bucket_items(service: Service):
+    return service.list_bucket_items()
+
+
+@router.post("/bucket-list", response_model=BucketItemResponse, status_code=201, tags=["Bucket list"])
+def create_bucket_item(value: BucketItemInput, service: Service):
+    return service.save_bucket_item(value)
+
+
+@router.put("/bucket-list/{identifier}", response_model=BucketItemResponse, tags=["Bucket list"])
+def update_bucket_item(identifier: Identifier, value: BucketItemInput, service: Service):
+    return service.save_bucket_item(value, identifier)
+
+
+@router.delete("/bucket-list/{identifier}", status_code=204, tags=["Bucket list"])
+def delete_bucket_item(identifier: Identifier, service: Service):
+    service.delete_bucket_item(identifier)
+    return Response(status_code=204)
+
+
 @router.get("/ledger", response_model=list[LedgerEntryResponse], tags=["Ledger"])
 def ledger_entries(service: Service):
     return service.list_ledger_entries()
@@ -324,6 +345,17 @@ def ledger_entries(service: Service):
 @router.post("/ledger", response_model=LedgerEntryResponse, status_code=201, tags=["Ledger"])
 def create_ledger_entry(value: LedgerEntryInput, service: Service):
     return service.save_ledger_entry(value)
+
+
+@router.get("/ledger/goal", response_model=LedgerGoalResponse, tags=["Ledger"])
+def ledger_goal(service: Service):
+    """The yearly piggy-bank target and the year it currently covers."""
+    return service.get_ledger_goal()
+
+
+@router.put("/ledger/goal", response_model=LedgerGoalResponse, tags=["Ledger"])
+def update_ledger_goal(value: LedgerGoalInput, service: Service):
+    return service.save_ledger_goal(value)
 
 
 @router.put("/ledger/today/status", response_model=TodayItemResponse, tags=["Ledger"])

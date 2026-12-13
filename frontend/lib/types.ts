@@ -250,7 +250,21 @@ export interface GratitudeEntry {
 
 export type GratitudeDraft = Pick<GratitudeEntry, "entry_date" | "content">
 
-export type LedgerEntryType = "EXPENSE" | "INCOME" | "SAVING"
+// completed_on is the day the item was ticked off; it is null while the item is still open.
+export interface BucketItem {
+  id: number
+  year: number
+  title: string
+  completed: boolean
+  completed_on: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type BucketDraft = Pick<BucketItem, "year" | "title" | "completed">
+
+// RESISTED is a purchase that was wanted but skipped; it only feeds the yearly piggy bank.
+export type LedgerEntryType = "EXPENSE" | "INCOME" | "SAVING" | "RESISTED"
 export type LedgerNecessity = "ESSENTIAL" | "FLEXIBLE" | "AVOIDABLE"
 
 export interface LedgerEntry {
@@ -269,6 +283,13 @@ export type LedgerDraft = Pick<LedgerEntry, "entry_date" | "entry_type" | "place
 export interface LedgerSettings {
   start_date: string
   active: boolean
+}
+
+// target_amount stays null until the owner sets a yearly goal; the period is the piggy-bank year in progress.
+export interface LedgerGoal {
+  target_amount: number | null
+  period_start: string
+  period_end: string
 }
 
 export interface AssetSnapshot {

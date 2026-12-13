@@ -61,6 +61,8 @@ def test_expense_needs_a_level_and_income_must_not_have_one():
     with pytest.raises(ValidationError):
         LedgerEntryInput(entry_type="TRANSFER", place="이체", amount=100)
     with pytest.raises(ValidationError):
+        LedgerEntryInput(entry_type="RESISTED", place="운동화", amount=100, necessity="AVOIDABLE")
+    with pytest.raises(ValidationError):
         LedgerEntryInput(entry_type="EXPENSE", place="택시", amount=0, necessity="AVOIDABLE")
     with pytest.raises(ValidationError):
         LedgerEntryInput(entry_type="EXPENSE", place="택시", amount=1500.5, necessity="AVOIDABLE")
@@ -211,3 +213,160 @@ def test_asset_api(tmp_path):
         assert [item["amount"] for item in client.get("/api/ledger/assets").json()] == [51_000_000]
         assert client.delete(f"/api/ledger/assets/{saved.json()['id']}").status_code == 204
         assert client.delete(f"/api/ledger/assets/{saved.json()['id']}").status_code == 404
+
+
+def test_resisted_purchases_are_stored_without_a_level(tmp_path):
+    database = db.Database(tmp_path / "resisted.db")
+    try:
+        service = DatabasePlanningService(database, now=NOW)
+        skipped = service.save_ledger_entry(LedgerEntryInput(
+            entry_type="RESISTED", place="  새 운동화  ", amount=129_000))
+        assert (skipped["entry_type"], skipped["place"], skipped["amount"], skipped["necessity"]) == (
+            "RESISTED", "새 운동화", 129_000, None)
+        assert skipped["entry_date"] == "2026-12-26"
+        edited = service.save_ledger_entry(LedgerEntryInput(
+            entry_type="EXPENSE", place="새 운동화", amount=129_000, necessity="AVOIDABLE"), skipped["id"])
+        assert (edited["id"], edited["entry_type"]) == (skipped["id"], "EXPENSE")
+    finally:
+        database.close()
+
+
+def test_goal_year_follows_the_ledger_start_day(monkeypatch):
+    from app.storage_service import ledger_goal_period
+    first = (date(2026, 12, 25), date(2027, 12, 24))
+    assert ledger_goal_period(date(2026, 12, 13)) == first  # before the ledger opens
+    assert ledger_goal_period(date(2026, 12, 25)) == first
+    assert ledger_goal_period(date(2027, 12, 24)) == first
+    assert ledger_goal_period(date(2027, 12, 25)) == (date(2027, 12, 25), date(2028, 12, 24))
+    assert ledger_goal_period(date(2029, 3, 1)) == (date(2028, 12, 25), date(2029, 12, 24))
+    monkeypatch.setenv("LEDGER_START_DATE", "2028-02-29")
+    assert ledger_goal_period(date(2029, 6, 1)) == (date(2029, 2, 28), date(2030, 2, 27))
+
+
+def test_goal_is_empty_until_set_and_is_replaced(tmp_path):
+    from app.inputs import LedgerGoalInput
+    database = db.Database(tmp_path / "goal.db")
+    try:
+        service = DatabasePlanningService(database, now=NOW)
+        assert service.get_ledger_goal() == {
+            "target_amount": None, "period_start": "2026-12-25", "period_end": "2027-12-24"}
+        assert service.save_ledger_goal(LedgerGoalInput(target_amount=3_000_000))["target_amount"] == 3_000_000
+        assert service.save_ledger_goal(LedgerGoalInput(target_amount=5_000_000_000))["target_amount"] == 5_000_000_000
+        assert service.get_ledger_goal()["target_amount"] == 5_000_000_000
+        for wrong in (0, -1, 1_000_000_000_001, 1000.5):
+            with pytest.raises(ValidationError):
+                LedgerGoalInput(target_amount=wrong)
+    finally:
+        database.close()
+
+
+def test_goal_api(tmp_path):
+    app = create_app(tmp_path / "goal-api.db", now=NOW)
+    with TestClient(app) as client:
+        assert client.get("/api/ledger/goal").json() == {
+            "target_amount": None, "period_start": "2026-12-25", "period_end": "2027-12-24"}
+        assert client.put("/api/ledger/goal", json={"target_amount": "3000000"}).status_code == 422
+        assert client.put("/api/ledger/goal", json={"target_amount": 0}).status_code == 422
+        saved = client.put("/api/ledger/goal", json={"target_amount": 3_000_000})
+        assert saved.status_code == 200 and saved.json()["target_amount"] == 3_000_000
+        assert client.get("/api/ledger/goal").json()["target_amount"] == 3_000_000
+        skipped = client.post("/api/ledger", json={"entry_type": "RESISTED", "place": "배달 야식", "amount": 23_000})
+        assert skipped.status_code == 201 and skipped.json()["necessity"] is None
+        assert client.post("/api/ledger", json={
+            "entry_type": "RESISTED", "place": "배달 야식", "amount": 23_000, "necessity": "AVOIDABLE"}).status_code == 422
+
+
+def test_older_type_check_is_widened_and_keeps_rows(tmp_path):
+    import sqlite3
+    path = tmp_path / "ledger-old.db"
+    database = db.Database(path)
+    service = DatabasePlanningService(database, now=NOW)
+    kept = [service.save_ledger_entry(LedgerEntryInput(entry_type="INCOME", place="월급", amount=3_000_000)),
+            service.save_ledger_entry(LedgerEntryInput(entry_type="SAVING", place="적금", amount=500_000))]
+    removed = service.save_ledger_entry(LedgerEntryInput(entry_type="INCOME", place="지울 기록", amount=1))
+    service.delete_ledger_entry(removed["id"])
+    database.close()
+
+    # Put back the table exactly as the 2026-12-10 release created it.
+    connection = sqlite3.connect(path)
+    connection.execute("DROP INDEX ix_ledger_entries_entry_date")
+    connection.execute("ALTER TABLE ledger_entries RENAME TO ledger_entries_new")
+    connection.execute("""CREATE TABLE ledger_entries (
+        id INTEGER NOT NULL, entry_date DATE NOT NULL, entry_type VARCHAR(10) NOT NULL,
+        place VARCHAR(120) NOT NULL, amount INTEGER NOT NULL, necessity VARCHAR(12),
+        created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL,
+        PRIMARY KEY (id AUTOINCREMENT),
+        CHECK (entry_type IN ('EXPENSE', 'INCOME', 'SAVING')),
+        CHECK (amount > 0 AND amount <= 1000000000),
+        CHECK (necessity IS NULL OR necessity IN ('ESSENTIAL', 'FLEXIBLE', 'AVOIDABLE'))
+    )""")
+    connection.execute("INSERT INTO ledger_entries SELECT * FROM ledger_entries_new")
+    connection.execute("DROP TABLE ledger_entries_new")
+    connection.execute("CREATE INDEX ix_ledger_entries_entry_date ON ledger_entries (entry_date)")
+    connection.execute("UPDATE sqlite_sequence SET seq = ? WHERE name = 'ledger_entries'", (removed["id"],))
+    with pytest.raises(sqlite3.IntegrityError):
+        connection.execute("INSERT INTO ledger_entries (entry_date, entry_type, place, amount, created_at, updated_at) "
+                           "VALUES ('2026-12-26', 'RESISTED', 'x', 1, '2026-12-26', '2026-12-26')")
+    connection.commit()
+    connection.close()
+
+    reopened = db.Database(path)
+    try:
+        service = DatabasePlanningService(reopened, now=NOW)
+        assert sorted(service.list_ledger_entries(), key=lambda item: item["id"]) == kept
+        skipped = service.save_ledger_entry(LedgerEntryInput(entry_type="RESISTED", place="새 운동화", amount=129_000))
+        # Ids are never reused, even for the row deleted before the rebuild.
+        assert skipped["id"] == removed["id"] + 1
+        with reopened.engine.connect() as check:
+            names = {row[1] for row in check.exec_driver_sql("PRAGMA index_list('ledger_entries')")}
+            tables = {row[0] for row in check.exec_driver_sql("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        assert "ix_ledger_entries_entry_date" in names and "ledger_entries_previous" not in tables
+    finally:
+        reopened.close()
+
+    again = db.Database(path)  # a second start finds nothing left to migrate
+    try:
+        assert len(DatabasePlanningService(again, now=NOW).list_ledger_entries()) == 3
+    finally:
+        again.close()
+
+
+def test_postgresql_type_check_is_replaced_by_name(monkeypatch):
+    from types import SimpleNamespace
+    statements = []
+
+    class Connection:
+        dialect = SimpleNamespace(identifier_preparer=SimpleNamespace(quote=lambda name: f'"{name}"'))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *error):
+            return False
+
+        def exec_driver_sql(self, statement):
+            statements.append(statement)
+
+    reflected = [
+        {"name": "ledger_entries_entry_type_check", "sqltext":
+            "entry_type::text = ANY (ARRAY['EXPENSE'::character varying, 'INCOME'::character varying, "
+            "'SAVING'::character varying]::text[])"},
+        {"name": "ledger_entries_amount_check", "sqltext": "amount > 0 AND amount <= 1000000000"},
+        {"name": "ledger_entries_necessity_check", "sqltext": "necessity IS NULL OR necessity::text = ANY (...)"},
+    ]
+    database = object.__new__(db.Database)
+    database.engine = SimpleNamespace(begin=Connection)
+    database.is_sqlite = False
+    monkeypatch.setattr(db, "inspect", lambda engine: SimpleNamespace(
+        get_table_names=lambda: ["ledger_entries"], get_check_constraints=lambda table: reflected))
+    database._migrate_ledger_entry_types()
+    assert statements == [
+        'ALTER TABLE ledger_entries DROP CONSTRAINT "ledger_entries_entry_type_check"',
+        "ALTER TABLE ledger_entries ADD CONSTRAINT ck_ledger_entries_entry_type "
+        "CHECK (entry_type IN ('EXPENSE', 'INCOME', 'SAVING', 'RESISTED'))"]
+
+    statements.clear()  # already widened: nothing to do
+    reflected[0] = {"name": "ck_ledger_entries_entry_type", "sqltext":
+                    "entry_type::text = ANY (ARRAY['EXPENSE', 'INCOME', 'SAVING', 'RESISTED']::text[])"}
+    database._migrate_ledger_entry_types()
+    assert statements == []

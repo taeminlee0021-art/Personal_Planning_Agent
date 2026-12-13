@@ -7,6 +7,7 @@ from sqlalchemy import (
     BigInteger, Boolean, CheckConstraint, Column, Date, DateTime, Float, ForeignKey, Integer,
     MetaData, String, Table, Text, Time, URL, JSON, UniqueConstraint, create_engine, event, inspect, select,
 )
+from sqlalchemy.schema import CreateIndex, CreateTable
 from sqlalchemy.types import TypeDecorator
 from app.errors import NotFoundError
 
@@ -240,6 +241,20 @@ gratitude_entries = Table(
     sqlite_autoincrement=True,
 )
 
+# Things the owner wants to do in a given year. completed_on stays NULL until
+# an item is achieved and then records the day it was ticked off.
+bucket_items = Table(
+    "bucket_items", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("year", Integer, nullable=False, index=True),
+    Column("title", String(120), nullable=False),
+    Column("completed_on", Date),
+    Column("created_at", UTCDateTime(), nullable=False),
+    Column("updated_at", UTCDateTime(), nullable=False),
+    CheckConstraint("year >= 2000 AND year <= 2100"),
+    sqlite_autoincrement=True,
+)
+
 ledger_entries = Table(
     "ledger_entries", metadata,
     Column("id", Integer, primary_key=True),
@@ -253,10 +268,23 @@ ledger_entries = Table(
     Column("created_at", UTCDateTime(), nullable=False),
     Column("updated_at", UTCDateTime(), nullable=False),
     # SAVING is money set aside (savings or investments): neither spent nor earned.
-    CheckConstraint("entry_type IN ('EXPENSE', 'INCOME', 'SAVING')"),
+    # RESISTED is a purchase the owner wanted but skipped; it feeds the yearly
+    # piggy bank and never counts as income, spending or savings.
+    CheckConstraint("entry_type IN ('EXPENSE', 'INCOME', 'SAVING', 'RESISTED')",
+                    name="ck_ledger_entries_entry_type"),
     CheckConstraint("amount > 0 AND amount <= 1000000000"),
     CheckConstraint("necessity IS NULL OR necessity IN ('ESSENTIAL', 'FLEXIBLE', 'AVOIDABLE')"),
     sqlite_autoincrement=True,
+)
+
+# Singleton: how much the owner aims to keep in a year by skipping purchases.
+ledger_goal = Table(
+    "ledger_goal", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("target_amount", BigInteger, nullable=False),
+    Column("updated_at", UTCDateTime(), nullable=False),
+    CheckConstraint("id = 1"),
+    CheckConstraint("target_amount > 0 AND target_amount <= 1000000000000"),
 )
 
 asset_snapshots = Table(
@@ -425,6 +453,7 @@ class Database:
                         + ("date(created_at)" if self.is_sqlite else "CAST(created_at AS DATE)")
                     )
             self._migrate_monthly_cadence()
+        self._migrate_ledger_entry_types()
         if self.is_sqlite and "today_items" in inspect(self.engine).get_table_names():
             columns = {column["name"] for column in inspect(self.engine).get_columns("today_items")}
             with self.engine.begin() as connection:
@@ -512,6 +541,59 @@ class Database:
                     )
                 connection.exec_driver_sql("ALTER TABLE recurring_tasks ADD CONSTRAINT "
                     "ck_recurring_tasks_cadence CHECK (cadence IN ('DAILY', 'WEEKLY', 'MONTHLY'))")
+
+    def _migrate_ledger_entry_types(self):
+        """Widen an older ledger_entries type CHECK so it accepts RESISTED."""
+        inspector = inspect(self.engine)
+        if "ledger_entries" not in inspector.get_table_names():
+            return
+        checks = inspector.get_check_constraints("ledger_entries")
+        old_checks = [check for check in checks if "entry_type" in (check["sqltext"] or "").lower()
+                      and "RESISTED" not in (check["sqltext"] or "").upper()]
+        if not old_checks:
+            return
+        if self.is_sqlite:
+            # SQLite cannot alter a CHECK constraint, so the table is rebuilt from
+            # the current definition with every row and id kept. Nothing refers to it.
+            columns = ", ".join(column.name for column in ledger_entries.columns)
+            raw = self.engine.raw_connection()
+            try:
+                cursor = raw.cursor()
+                cursor.execute("BEGIN IMMEDIATE")
+                try:
+                    cursor.execute("SELECT seq FROM sqlite_sequence WHERE name = 'ledger_entries'")
+                    previous_sequence = cursor.fetchone()
+                    for index in ledger_entries.indexes:
+                        cursor.execute(f'DROP INDEX IF EXISTS "{index.name}"')
+                    cursor.execute("ALTER TABLE ledger_entries RENAME TO ledger_entries_previous")
+                    cursor.execute(str(CreateTable(ledger_entries).compile(self.engine)))
+                    cursor.execute(f"INSERT INTO ledger_entries ({columns}) "
+                                   f"SELECT {columns} FROM ledger_entries_previous")
+                    cursor.execute("DROP TABLE ledger_entries_previous")
+                    for index in ledger_entries.indexes:
+                        cursor.execute(str(CreateIndex(index).compile(self.engine)))
+                    if previous_sequence:
+                        cursor.execute("UPDATE sqlite_sequence SET seq = MAX(seq, ?) "
+                                       "WHERE name = 'ledger_entries'", (previous_sequence[0],))
+                        if cursor.rowcount == 0:
+                            cursor.execute("INSERT INTO sqlite_sequence (name, seq) "
+                                           "VALUES ('ledger_entries', ?)", (previous_sequence[0],))
+                    raw.commit()
+                except BaseException:
+                    raw.rollback()
+                    raise
+            finally:
+                raw.close()
+        else:
+            with self.engine.begin() as connection:
+                for check in old_checks:
+                    connection.exec_driver_sql(
+                        "ALTER TABLE ledger_entries DROP CONSTRAINT "
+                        + connection.dialect.identifier_preparer.quote(check["name"])
+                    )
+                connection.exec_driver_sql(
+                    "ALTER TABLE ledger_entries ADD CONSTRAINT ck_ledger_entries_entry_type "
+                    "CHECK (entry_type IN ('EXPENSE', 'INCOME', 'SAVING', 'RESISTED'))")
 
     @contextmanager
     def transaction(self, *, write=False):

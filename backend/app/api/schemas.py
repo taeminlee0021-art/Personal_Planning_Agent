@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import AwareDatetime, Field, field_validator, model_validator
 from app.actions import Review
-from app.inputs import BodySettingsInput, MealEntryInput, RecurringTaskInput, ScheduleInput, TodayItemInput, WeightRecordInput, WorkoutSessionInput, WorkoutSettingsInput, GratitudeEntryInput, LedgerEntryInput, AssetSnapshotInput
+from app.inputs import BodySettingsInput, MealEntryInput, RecurringTaskInput, ScheduleInput, TodayItemInput, WeightRecordInput, WorkoutSessionInput, WorkoutSettingsInput, BucketItemInput, GratitudeEntryInput, LedgerEntryInput, AssetSnapshotInput
 from app.models import Model, TaskFields
 from app.planning import Preferences
 
@@ -173,6 +173,13 @@ class GratitudeEntryResponse(GratitudeEntryInput):
     updated_at: AwareDatetime
 
 
+class BucketItemResponse(BucketItemInput):
+    id: int
+    completed_on: date | None
+    created_at: AwareDatetime
+    updated_at: AwareDatetime
+
+
 class LedgerEntryResponse(LedgerEntryInput):
     id: int
     entry_date: date
@@ -183,6 +190,12 @@ class LedgerEntryResponse(LedgerEntryInput):
 class LedgerSettingsResponse(Model):
     start_date: date
     active: bool
+
+
+class LedgerGoalResponse(Model):
+    target_amount: int | None
+    period_start: date
+    period_end: date
 
 
 class TodayPromptStatusUpdate(Model):

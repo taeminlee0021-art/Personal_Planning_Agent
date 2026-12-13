@@ -67,9 +67,19 @@ class GratitudeEntryInput(Model):
     content: str = Field(min_length=1, max_length=2000)
 
 
+# The bucket list was requested for 2027; other years can be added later.
+BUCKET_LIST_YEAR = 2027
+
+
+class BucketItemInput(Model):
+    title: str = Field(min_length=1, max_length=120)
+    year: int = Field(default=BUCKET_LIST_YEAR, ge=2000, le=2100, strict=True)
+    completed: bool = Field(default=False, strict=True)
+
+
 class LedgerEntryInput(Model):
     entry_date: date | None = None
-    entry_type: Literal["EXPENSE", "INCOME", "SAVING"]
+    entry_type: Literal["EXPENSE", "INCOME", "SAVING", "RESISTED"]
     place: str = Field(min_length=1, max_length=120)
     amount: int = Field(gt=0, le=1_000_000_000, strict=True)
     necessity: Literal["ESSENTIAL", "FLEXIBLE", "AVOIDABLE"] | None = None
@@ -81,6 +91,11 @@ class LedgerEntryInput(Model):
         if self.entry_type != "EXPENSE" and self.necessity is not None:
             raise ValueError("Only an expense uses a necessity level")
         return self
+
+
+class LedgerGoalInput(Model):
+    # Whole won the owner wants to keep in a year by skipping purchases.
+    target_amount: int = Field(gt=0, le=1_000_000_000_000, strict=True)
 
 
 class AssetSnapshotInput(Model):
