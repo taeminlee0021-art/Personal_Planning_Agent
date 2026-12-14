@@ -2334,6 +2334,10 @@ statements that the responsive frontend is absent. Phase 7 has not been started.
 - Not verified: no OpenAI key exists on this PC, so no real call was made with
   the new models. The first real check is the owner pressing the button after
   the deploy.
-- Still to do with the owner's go-ahead: set `OPENAI_MODEL=gpt-6-luna` on the
-  Render service (the Blueprint value does not update an existing service),
-  commit, push and deploy the backend. No frontend change, so no Worker deploy.
+- Deployment (2026-12-14, owner approved): GitHub main `2a36ec6`. The Render
+  value was confirmed as `gpt-5-nano` (only that row was revealed) and changed
+  to `gpt-6-luna` with "Save, rebuild, and deploy", which built `2a36ec6` and
+  went live (`/health` 200, unauthenticated calls 401). No frontend change, so
+  no Worker deploy. A real call with the new model is still unverified until the
+  owner presses "AI로 부위 짜기"; the Render log line for
+  `POST /api/body/workouts/week/plan` shows the result.
