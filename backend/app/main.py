@@ -10,7 +10,9 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from openai import APIConnectionError, APITimeoutError, AuthenticationError, BadRequestError, OpenAI, OpenAIError, RateLimitError
+from openai import (APIConnectionError, APITimeoutError, AuthenticationError, BadRequestError, OpenAI, OpenAIError,
+                    PermissionDeniedError, RateLimitError)
+from openai import NotFoundError as ModelNotFoundError
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException
@@ -37,6 +39,18 @@ class AgentFailed(Exception):
         super().__init__(code)
 
 
+# OpenAI answers 404 (or 403) once a model is retired or not open to the account.
+# A retry cannot help, so say what to change instead of "try again later".
+MODEL_UNAVAILABLE = ("agent_model_unavailable",
+                     "설정된 OpenAI 모델을 사용할 수 없습니다. 서버의 모델 설정(OPENAI_MODEL)을 확인해 주세요.")
+
+
+def log_upstream_failure(exc):
+    # Class name and HTTP status only: enough to tell an outage from a bad setting
+    # without writing the upstream message or request into the log.
+    log.error("openai_failed type=%s status=%s", type(exc).__name__, getattr(exc, "status_code", None))
+
+
 def run_agent(service, message):
     key = os.getenv("OPENAI_API_KEY", "").strip()
     model = os.getenv("OPENAI_MODEL", "").strip()
@@ -53,9 +67,12 @@ def run_agent(service, message):
         raise AgentFailed("agent_timeout", "OpenAI 응답 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.") from None
     except APIConnectionError:
         raise AgentFailed("agent_connection_failed", "OpenAI 서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.") from None
+    except (ModelNotFoundError, PermissionDeniedError):
+        raise AgentFailed(*MODEL_UNAVAILABLE) from None
     except BadRequestError:
         raise AgentFailed("agent_request_rejected", "OpenAI가 플래너 요청 형식을 거절했습니다.") from None
-    except OpenAIError:
+    except OpenAIError as exc:
+        log_upstream_failure(exc)
         raise AgentFailed("agent_upstream_failed", "OpenAI 처리 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.") from None
     except AgentExecutionError as exc:
         messages = {
@@ -100,9 +117,12 @@ def run_structured(task, payload, label, model=None):
         raise AgentFailed("agent_timeout", "OpenAI 응답 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.") from None
     except APIConnectionError:
         raise AgentFailed("agent_connection_failed", "OpenAI 서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.") from None
+    except (ModelNotFoundError, PermissionDeniedError):
+        raise AgentFailed(*MODEL_UNAVAILABLE) from None
     except BadRequestError:
         raise AgentFailed("agent_request_rejected", f"OpenAI가 {label} 요청 형식을 거절했습니다.") from None
-    except OpenAIError:
+    except OpenAIError as exc:
+        log_upstream_failure(exc)
         raise AgentFailed("agent_upstream_failed", "OpenAI 처리 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.") from None
     except (ValueError, ValidationError):
         raise AgentFailed("agent_internal_validation", f"{label} 내부 검증 중 오류가 발생했습니다.") from None

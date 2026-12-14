@@ -2310,3 +2310,30 @@ statements that the responsive frontend is absent. Phase 7 has not been started.
   ChatGPT Sites frontend still needs the owner's Codex publish from main. Not
   yet confirmed by the owner in the live app.
 - The owner confirmed this release in the live app on 2026-12-13.
+
+## 2026-12-14 - AI workout split fails: OpenAI retired the configured models
+
+- Owner report: "AI로 부위 짜기" in the health tab fails.
+- Evidence: Render logs show `agent_failed code=agent_upstream_failed` and 502
+  for `POST /api/body/workouts/week/plan` (twice on 2026-12-14). The official
+  OpenAI deprecations page lists a 2026-12-11 shutdown for `gpt-5-nano`
+  (replacement `gpt-6-luna`) and `gpt-5-mini` (replacement `gpt-6.1-terra`).
+  The Blueprint sets `OPENAI_MODEL=gpt-5-nano`, and the Render service has no
+  `OPENAI_DIET_MODEL`, so the weekly diet review (default `gpt-5-mini`) and the
+  hidden planner are broken the same way. The masked Render value itself was
+  not revealed; the cause is inferred from the Blueprint, the log code and the
+  shutdown date.
+- Both replacements document Responses API, structured outputs and
+  `reasoning.effort` low/medium, which is all these calls use. List prices per
+  1M tokens: `gpt-6-luna` $0.10 in / $0.50 out, `gpt-6.1-terra` $1 in / $5 out.
+- Local change: `DEFAULT_DIET_MODEL` is `gpt-6.1-terra`; `render.yaml` and the
+  README example use `gpt-6-luna`; OpenAI 404/403 now map to
+  `agent_model_unavailable` with a message that points at `OPENAI_MODEL`
+  instead of "try again later"; other upstream failures log the exception class
+  and HTTP status only. 259 backend tests passed (3 new cases).
+- Not verified: no OpenAI key exists on this PC, so no real call was made with
+  the new models. The first real check is the owner pressing the button after
+  the deploy.
+- Still to do with the owner's go-ahead: set `OPENAI_MODEL=gpt-6-luna` on the
+  Render service (the Blueprint value does not update an existing service),
+  commit, push and deploy the backend. No frontend change, so no Worker deploy.

@@ -5,7 +5,7 @@ from pydantic import Field, model_validator
 
 from app.models import Model
 
-DEFAULT_DIET_MODEL = "gpt-5-mini"
+DEFAULT_DIET_MODEL = "gpt-6.1-terra"
 
 
 class NutritionEstimate(Model):

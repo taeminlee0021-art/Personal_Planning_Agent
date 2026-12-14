@@ -219,7 +219,7 @@ Agent 계획 요청만 OpenAI API를 호출하며 비용이 발생합니다.
 
 ```text
 OPENAI_API_KEY=본인의 키
-OPENAI_MODEL=gpt-5-nano
+OPENAI_MODEL=gpt-6-luna
 APP_INTERNAL_TOKEN=배포 시 프론트엔드와 공유할 임의의 서버 비밀값
 DATABASE_URL=배포 시 Neon PostgreSQL 연결 문자열
 PLANNING_DATABASE_PATH=로컬 SQLite 경로를 바꿀 때만 사용

@@ -476,6 +476,41 @@ def test_upstream_error_is_sanitized(client, monkeypatch, caplog):
     assert SECRET not in response.text + caplog.text
 
 
+@pytest.mark.parametrize("status,error_class", [(404, "NotFoundError"), (403, "PermissionDeniedError")])
+def test_retired_model_is_reported_as_a_setting_problem(client, monkeypatch, caplog, status, error_class):
+    import openai
+    from app.main import AgentFailed, run_structured
+    request = httpx.Request("POST", "https://api.openai.com/v1/responses")
+    failure = getattr(openai, error_class)(
+        message=SECRET, response=httpx.Response(status, request=request), body=None)
+    monkeypatch.setenv("OPENAI_API_KEY", SECRET)
+    monkeypatch.setenv("OPENAI_MODEL", "retired-model")
+    monkeypatch.setattr("app.main.OpenAI", Mock(side_effect=failure))
+    response = client.post("/api/agent/messages", json={"message": "Plan"})
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "agent_model_unavailable"
+    assert "OPENAI_MODEL" in response.json()["error"]["message"]
+    # The workout split and the diet review share the same mapping.
+    with pytest.raises(AgentFailed) as raised:
+        run_structured(Mock(), {}, "운동 부위 계획")
+    assert raised.value.code == "agent_model_unavailable"
+    assert SECRET not in response.text + caplog.text
+
+
+def test_other_upstream_failures_log_only_type_and_status(client, monkeypatch, caplog):
+    import openai
+    request = httpx.Request("POST", "https://api.openai.com/v1/responses")
+    monkeypatch.setenv("OPENAI_API_KEY", SECRET)
+    monkeypatch.setenv("OPENAI_MODEL", "test-model")
+    monkeypatch.setattr("app.main.OpenAI", Mock(side_effect=openai.InternalServerError(
+        message=SECRET, response=httpx.Response(500, request=request), body=None)))
+    response = client.post("/api/agent/messages", json={"message": "Plan"})
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "agent_upstream_failed"
+    assert "openai_failed type=InternalServerError status=500" in caplog.text
+    assert SECRET not in response.text + caplog.text
+
+
 def test_malformed_agent_result_cannot_leak(client, monkeypatch, caplog):
     monkeypatch.setenv("OPENAI_API_KEY", SECRET)
     monkeypatch.setenv("OPENAI_MODEL", "test-model")
