@@ -2341,3 +2341,6 @@ statements that the responsive frontend is absent. Phase 7 has not been started.
   no Worker deploy. A real call with the new model is still unverified until the
   owner presses "AI로 부위 짜기"; the Render log line for
   `POST /api/body/workouts/week/plan` shows the result.
+- Verified (2026-12-14 17:07 KST): the owner pressed the button and it worked;
+  the Render log shows `POST /api/body/workouts/week/plan` 200 on `gpt-6-luna`.
+  The diet review on `gpt-6.1-terra` has not run yet.
