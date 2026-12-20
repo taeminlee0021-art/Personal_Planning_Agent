@@ -2369,3 +2369,16 @@ statements that the responsive frontend is absent. Phase 7 has not been started.
   expected to be empty until the ledger opens on 2026-12-25.
 - The owner approved the draft and asked to deploy it. Release check: branch in
   sync with origin/main, secret-pattern scan clean, Worker deploy dry run passed.
+- Deployment (2026-12-20): GitHub main `1a2f2c4`. A read-only query on the Neon
+  production branch before the deploy showed `asset_snapshots` empty with five
+  columns, so no backup branch was taken. Manual "Deploy latest commit" on
+  Render `personal-planning-agent-api-64ij` went live about 12:45 KST
+  (`/health` 200, OpenAPI lists `travel_amount`, unauthenticated calls 401).
+  The same query afterwards listed `travel_amount` as the sixth column with
+  1003 Today items unchanged, so the PostgreSQL ADD COLUMN path is verified on
+  the real database. The owner ran the Worker deploy from PowerShell: version
+  `1c44d0f2` (12:45 KST) is live with the APP_INTERNAL_TOKEN secret retained and
+  `/`, `/api/health`, `/api/ledger/assets` still 302 to Access without login.
+  The travel fund field sits inside the ledger page, so the owner first sees it
+  when the ledger opens on 2026-12-25; it is not confirmed in the live app yet.
+  The ChatGPT Sites frontend still needs the owner's Codex publish from main.
