@@ -178,6 +178,57 @@ def test_asset_snapshots_keep_one_total_per_date(tmp_path):
         database.close()
 
 
+def test_travel_fund_is_kept_next_to_the_total(tmp_path):
+    from app.inputs import AssetSnapshotInput
+    database = db.Database(tmp_path / "travel.db")
+    try:
+        service = DatabasePlanningService(database, now=NOW)
+        plain = service.save_asset_snapshot(AssetSnapshotInput(
+            snapshot_date=date(2026, 11, 25), amount=48_000_000))
+        assert plain["travel_amount"] == 0
+        saved = service.save_asset_snapshot(AssetSnapshotInput(
+            snapshot_date=date(2026, 12, 25), amount=50_000_000, travel_amount=1_200_000))
+        assert (saved["amount"], saved["travel_amount"]) == (50_000_000, 1_200_000)
+        again = service.save_asset_snapshot(AssetSnapshotInput(
+            snapshot_date=date(2026, 12, 25), amount=50_000_000, travel_amount=1_500_000))
+        assert again["id"] == saved["id"] and again["travel_amount"] == 1_500_000
+        assert [item["travel_amount"] for item in service.list_asset_snapshots()] == [0, 1_500_000]
+        for bad in (-1, 1_000_000_000_001, "1000"):
+            with pytest.raises(ValidationError):
+                AssetSnapshotInput(snapshot_date=date(2026, 12, 25), amount=1, travel_amount=bad)
+    finally:
+        database.close()
+
+
+def test_older_asset_table_gains_the_travel_column_and_keeps_rows(tmp_path):
+    import sqlite3
+    from app.inputs import AssetSnapshotInput
+    path = tmp_path / "old-assets.db"
+    connection = sqlite3.connect(path)
+    connection.executescript("""
+        CREATE TABLE asset_snapshots (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, snapshot_date DATE NOT NULL UNIQUE,
+            amount BIGINT NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL,
+            CHECK (amount >= 0 AND amount <= 1000000000000));
+        INSERT INTO asset_snapshots (snapshot_date, amount, created_at, updated_at)
+        VALUES ('2026-11-25', 48000000, '2026-11-25 00:00:00', '2026-11-25 00:00:00');
+    """)
+    connection.commit()
+    connection.close()
+    database = db.Database(path)
+    try:
+        service = DatabasePlanningService(database, now=NOW)
+        assert [(item["amount"], item["travel_amount"]) for item in service.list_asset_snapshots()] == [
+            (48_000_000, 0)]
+        service.save_asset_snapshot(AssetSnapshotInput(
+            snapshot_date=date(2026, 11, 25), amount=48_000_000, travel_amount=300_000))
+        assert service.list_asset_snapshots()[0]["travel_amount"] == 300_000
+    finally:
+        database.close()
+    # Opening the migrated file again must not try to add the column twice.
+    db.Database(path).close()
+
+
 def test_payday_asset_prompt_completes_when_the_total_is_saved(tmp_path, monkeypatch):
     from app.inputs import AssetSnapshotInput
     monkeypatch.setattr("app.storage_service.DAILY_LEDGER_PROMPT", True)
@@ -208,7 +259,10 @@ def test_asset_api(tmp_path):
         assert client.put("/api/ledger/assets", json={**body, "snapshot_date": "2027-01-25"}).status_code == 409
         saved = client.put("/api/ledger/assets", json=body)
         assert saved.status_code == 200 and saved.json()["amount"] == 50_000_000
-        again = client.put("/api/ledger/assets", json={**body, "amount": 51_000_000})
+        assert saved.json()["travel_amount"] == 0
+        assert client.put("/api/ledger/assets", json={**body, "travel_amount": "1"}).status_code == 422
+        again = client.put("/api/ledger/assets", json={**body, "amount": 51_000_000, "travel_amount": 800_000})
+        assert again.json()["travel_amount"] == 800_000
         assert again.json()["id"] == saved.json()["id"]
         assert [item["amount"] for item in client.get("/api/ledger/assets").json()] == [51_000_000]
         assert client.delete(f"/api/ledger/assets/{saved.json()['id']}").status_code == 204

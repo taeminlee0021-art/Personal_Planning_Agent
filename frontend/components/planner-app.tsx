@@ -440,9 +440,9 @@ export function PlannerApp() {
     catch (error) { toast.error(error instanceof Error ? error.message : "목표를 저장하지 못했습니다."); throw error }
   }
   // Saving or removing a payday total also settles that day's "자산 기록" prompt on the backend.
-  async function saveAsset(day: string, amount: number) {
+  async function saveAsset(day: string, amount: number, travelAmount: number) {
     try {
-      const saved = await api.saveAssetSnapshot(day, amount)
+      const saved = await api.saveAssetSnapshot(day, amount, travelAmount)
       setAssetSnapshots((current) => upsertById(current, saved).sort((left, right) => left.snapshot_date.localeCompare(right.snapshot_date)))
       void refresh(["todayItems", "weekTodayItems"]); toast.success("자산을 기록했습니다.")
     }

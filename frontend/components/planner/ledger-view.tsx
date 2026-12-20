@@ -1,7 +1,7 @@
 "use client"
 
 import { FormEvent, useMemo, useRef, useState } from "react"
-import { ChartLine, Check, ChevronLeft, ChevronRight, Landmark, Pencil, PiggyBank, Plus, Save, Trash2, Undo2, Wallet, X } from "lucide-react"
+import { ChartLine, Check, ChevronLeft, ChevronRight, Landmark, Pencil, PiggyBank, Plane, Plus, Save, Trash2, Undo2, Wallet, X } from "lucide-react"
 import type { AssetSnapshot, LedgerDraft, LedgerEntry, LedgerEntryType, LedgerGoal, LedgerNecessity, TodayItem } from "@/lib/types"
 import { dateKey } from "@/components/planner/helpers"
 import { LedgerCharts } from "@/components/planner/ledger-charts"
@@ -44,7 +44,7 @@ export function LedgerView({ loading, entries, assets, goal, todayPrompt, addEnt
   editEntry: (id: number, value: LedgerDraft) => Promise<void>
   removeEntry: (id: number) => Promise<void>
   setTodayDone: (completed: boolean) => Promise<void>
-  saveAsset: (day: string, amount: number) => Promise<void>
+  saveAsset: (day: string, amount: number, travelAmount: number) => Promise<void>
   removeAsset: (id: number) => Promise<void>
   saveGoal: (amount: number) => Promise<void>
 }) {
@@ -211,7 +211,7 @@ export function LedgerView({ loading, entries, assets, goal, todayPrompt, addEnt
           {summary.resistedCount > 0 && <div className="mt-2 flex items-center justify-between gap-3 rounded-2xl bg-[#FFF1CC] px-4 py-3"><p className="text-xs font-semibold text-[#8A6A12]">참은 소비 {summary.resistedCount}번</p><p className="whitespace-nowrap text-lg font-bold tabular-nums text-[#2B3561]">{won(summary.resisted)}</p></div>}
           <p className="mt-2 text-xs text-[#8A8FA8]">남은 돈 = 수입 − 지출 − 저축·투자{summary.income > 0 && ` · 수입의 ${savingRate}%를 저축·투자했습니다`}</p>
 
-          <AssetCard key={`${start}:${cycleAsset?.amount ?? "none"}`} day={start} current={cycleAsset} previous={previousAsset} saveAsset={saveAsset} removeAsset={removeAsset} />
+          <AssetCard key={`${start}:${cycleAsset?.amount ?? "none"}:${cycleAsset?.travel_amount ?? "none"}`} day={start} current={cycleAsset} previous={previousAsset} saveAsset={saveAsset} removeAsset={removeAsset} />
 
           <div className="mt-5 border-t border-[#EFE9F4] pt-4">
             <h3 className="text-sm font-bold text-[#2F3660]">지출은 얼마나 꼭 필요했나요</h3>
@@ -243,25 +243,30 @@ export function LedgerView({ loading, entries, assets, goal, todayPrompt, addEnt
   </section>
 }
 
-// One total per payday. It is keyed by the cycle and the saved amount so the field restarts from the stored value.
+// One total per payday, with the travel fund next to it. It is keyed by the cycle and the saved amounts so the fields restart from the stored values.
 function AssetCard({ day, current, previous, saveAsset, removeAsset }: {
   day: string
   current: AssetSnapshot | undefined
   previous: AssetSnapshot | undefined
-  saveAsset: (day: string, amount: number) => Promise<void>
+  saveAsset: (day: string, amount: number, travelAmount: number) => Promise<void>
   removeAsset: (id: number) => Promise<void>
 }) {
   const [digits, setDigits] = useState(current ? String(current.amount) : "")
+  const [travelDigits, setTravelDigits] = useState(current?.travel_amount ? String(current.travel_amount) : "")
   const [saving, setSaving] = useState(false)
   const amount = Number(digits || 0)
-  const changed = digits !== "" && amount !== current?.amount && amount <= MAX_ASSET
+  const travel = Number(travelDigits || 0)
+  // The total is required; the travel fund may stay empty and then counts as 0.
+  const changed = digits !== "" && amount <= MAX_ASSET && travel <= MAX_ASSET && (amount !== current?.amount || travel !== (current?.travel_amount ?? 0))
   const diff = current && previous ? current.amount - previous.amount : null
+  const travelDiff = current && previous && (current.travel_amount > 0 || previous.travel_amount > 0) ? current.travel_amount - previous.travel_amount : null
+  const cleanDigits = (value: string) => value.replace(/\D/g, "").replace(/^0+(?=\d)/, "").slice(0, 13)
 
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (!changed) return
     setSaving(true)
-    try { await saveAsset(day, amount) } finally { setSaving(false) }
+    try { await saveAsset(day, amount, travel) } finally { setSaving(false) }
   }
 
   return <form onSubmit={submit} className="mt-4 rounded-2xl border border-dashed border-[#D7C8F0] bg-[#FBF9FC] p-3 sm:p-4">
@@ -271,10 +276,16 @@ function AssetCard({ day, current, previous, saveAsset, removeAsset }: {
     </div>
     <p className="mt-1 text-xs text-[#8A8FA8]">통장·예적금·투자를 모두 더한 금액을 월급날마다 적어 두면 한 달 사이의 변화가 보입니다.</p>
     <div className="mt-3 flex gap-2">
-      <span className="relative min-w-0 flex-1"><Input aria-label="월급날 자산 금액" inputMode="numeric" autoComplete="off" value={formatDigits(digits)} onChange={(event) => setDigits(event.target.value.replace(/\D/g, "").replace(/^0+(?=\d)/, "").slice(0, 13))} placeholder="0" className="h-11 bg-white pr-9 text-right text-base tabular-nums" /><span className="pointer-events-none absolute inset-y-0 right-3 grid place-items-center text-sm text-[#8A8FA8]">원</span></span>
+      <span className="relative min-w-0 flex-1"><Input aria-label="월급날 자산 금액" inputMode="numeric" autoComplete="off" value={formatDigits(digits)} onChange={(event) => setDigits(cleanDigits(event.target.value))} placeholder="0" className="h-11 bg-white pr-9 text-right text-base tabular-nums" /><span className="pointer-events-none absolute inset-y-0 right-3 grid place-items-center text-sm text-[#8A8FA8]">원</span></span>
       <Button type="submit" disabled={saving || !changed} className="h-11 shrink-0 bg-[#7A6BC9] text-white hover:bg-[#6A5BB9]"><Save />{saving ? "저장 중" : current ? "수정" : "저장"}</Button>
     </div>
     {amount > MAX_ASSET && <p role="alert" className="mt-1 text-xs text-[#C0456B]">자산은 1조 원 이하로 입력해 주세요.</p>}
-    {diff !== null && previous && <p className="mt-2 text-sm text-[#5A6185]">{dayLabel(previous.snapshot_date, { month: "long", day: "numeric" })} 기록보다 <strong className={diff < 0 ? "text-[#C0456B]" : "text-[#2F7A4F]"}>{diff < 0 ? "-" : "+"}{won(Math.abs(diff))}</strong></p>}
+    <label className="mt-3 flex items-center gap-2">
+      <span className="flex shrink-0 items-center gap-1.5 text-sm font-semibold text-[#2F3660]"><Plane className="size-4 text-[#E08A3C]" />여행 자금</span>
+      <span className="relative min-w-0 flex-1"><Input aria-label="여행 자금 금액" inputMode="numeric" autoComplete="off" value={formatDigits(travelDigits)} onChange={(event) => setTravelDigits(cleanDigits(event.target.value))} placeholder="0" className="h-10 bg-white pr-9 text-right text-base tabular-nums" /><span className="pointer-events-none absolute inset-y-0 right-3 grid place-items-center text-sm text-[#8A8FA8]">원</span></span>
+    </label>
+    <p className="mt-1 text-xs text-[#8A8FA8]">여행을 위해 모아 둔 돈을 따로 적습니다. 위 자산 금액에 더해지지 않고, 비워 두면 0원으로 저장됩니다.</p>
+    {travel > MAX_ASSET && <p role="alert" className="mt-1 text-xs text-[#C0456B]">여행 자금은 1조 원 이하로 입력해 주세요.</p>}
+    {diff !== null && previous && <p className="mt-2 text-sm text-[#5A6185]">{dayLabel(previous.snapshot_date, { month: "long", day: "numeric" })} 기록보다 <strong className={diff < 0 ? "text-[#C0456B]" : "text-[#2F7A4F]"}>{diff < 0 ? "-" : "+"}{won(Math.abs(diff))}</strong>{travelDiff !== null && <> · 여행 자금 <strong className={travelDiff < 0 ? "text-[#C0456B]" : "text-[#2F7A4F]"}>{travelDiff < 0 ? "-" : "+"}{won(Math.abs(travelDiff))}</strong></>}</p>}
   </form>
 }

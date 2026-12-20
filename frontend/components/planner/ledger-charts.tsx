@@ -1,12 +1,18 @@
 "use client"
 
-import { useMemo } from "react"
+import { useMemo, useState } from "react"
 import { Bar, BarChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts"
 import type { AssetSnapshot, LedgerEntry } from "@/lib/types"
 import { compactWon, cycleStart, dayLabel, won } from "@/components/planner/ledger-utils"
 import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart"
 
-const assetConfig = { amount: { label: "자산", color: "#7A6BC9" } } satisfies ChartConfig
+// The travel fund is a fraction of the total, so the two share one chart through a
+// switch instead of one axis on which the smaller line would lie flat.
+const assetSeries = {
+  amount: { label: "자산", color: "#7A6BC9" },
+  travel: { label: "여행 자금", color: "#E08A3C" },
+} as const
+type AssetSeries = keyof typeof assetSeries
 const flowConfig = {
   income: { label: "수입", color: "#8AB4FF" },
   expense: { label: "지출", color: "#F48FB1" },
@@ -18,9 +24,14 @@ const CYCLES = 6
 const MAX_ASSET_POINTS = 24
 
 export function LedgerCharts({ assets, entries, today }: { assets: AssetSnapshot[]; entries: LedgerEntry[]; today: string }) {
+  const [picked, setPicked] = useState<AssetSeries>("amount")
+  const hasTravel = assets.some((item) => item.travel_amount > 0)
+  const series: AssetSeries = hasTravel ? picked : "amount"
+  const assetConfig = { value: assetSeries[series] } satisfies ChartConfig
   const assetData = useMemo(() => assets.slice(-MAX_ASSET_POINTS).map((item) => ({
-    label: dayLabel(item.snapshot_date, { year: "2-digit", month: "numeric" }), amount: item.amount,
-  })), [assets])
+    label: dayLabel(item.snapshot_date, { year: "2-digit", month: "numeric" }),
+    value: series === "travel" ? item.travel_amount : item.amount,
+  })), [assets, series])
   const flowData = useMemo(() => Array.from({ length: CYCLES }, (_, index) => {
     const start = cycleStart(today, index - CYCLES + 1)
     const totals = { label: `${Number(start.slice(5, 7))}월 주기`, income: 0, expense: 0, saving: 0 }
@@ -31,11 +42,15 @@ export function LedgerCharts({ assets, entries, today }: { assets: AssetSnapshot
     return totals
   }), [entries, today])
   const hasFlow = flowData.some((item) => item.income + item.expense + item.saving > 0)
-  const growth = assets.length > 1 ? assets[assets.length - 1].amount - assets[0].amount : null
+  const valueOf = (item: AssetSnapshot) => series === "travel" ? item.travel_amount : item.amount
+  const growth = assets.length > 1 ? valueOf(assets[assets.length - 1]) - valueOf(assets[0]) : null
 
   return <section aria-label="가계부 그래프" className="mb-6 grid gap-5 rounded-[1.35rem] border bg-white p-4 sm:p-5 lg:grid-cols-2">
     <div className="min-w-0">
-      <h3 className="font-bold text-[#2F3660]">자산 변화</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-bold text-[#2F3660]">{series === "travel" ? "여행 자금 변화" : "자산 변화"}</h3>
+        {hasTravel && <div role="group" aria-label="그래프에 보일 항목" className="flex rounded-full bg-[#F3EFF7] p-0.5 text-xs font-semibold">{(Object.keys(assetSeries) as AssetSeries[]).map((key) => <button key={key} type="button" aria-pressed={series === key} onClick={() => setPicked(key)} className={`rounded-full px-3 py-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4A3C0] ${series === key ? "bg-white text-[#2F3660] shadow-sm" : "text-[#8A8FA8] hover:text-[#5A6185]"}`}>{assetSeries[key].label}</button>)}</div>}
+      </div>
       <p className="mt-1 text-sm text-[#8A8FA8]">{growth === null ? "월급날마다 적은 자산이 선으로 이어집니다." : <>첫 기록보다 <strong className={growth < 0 ? "text-[#C0456B]" : "text-[#2B3561]"}>{growth < 0 ? "-" : "+"}{won(Math.abs(growth))}</strong></>}</p>
       {assetData.length ? <ChartContainer config={assetConfig} className="mt-3 aspect-auto h-[240px] w-full">
         <LineChart accessibilityLayer data={assetData} margin={{ top: 8, right: 12, left: 4 }}>
@@ -43,7 +58,7 @@ export function LedgerCharts({ assets, entries, today }: { assets: AssetSnapshot
           <XAxis dataKey="label" tickLine={false} axisLine={false} />
           <YAxis tickFormatter={compactWon} domain={["auto", "auto"]} tickLine={false} axisLine={false} width={52} />
           <ChartTooltip cursor={false} content={<ChartTooltipContent formatter={(value) => won(Number(value))} />} />
-          <Line type="monotone" dataKey="amount" stroke="var(--color-amount)" strokeWidth={3} dot={{ fill: "var(--color-amount)", r: 4 }} />
+          <Line type="monotone" dataKey="value" stroke="var(--color-value)" strokeWidth={3} dot={{ fill: "var(--color-value)", r: 4 }} />
         </LineChart>
       </ChartContainer> : <div className="mt-3 grid h-[240px] place-items-center rounded-xl border border-dashed px-4 text-center text-sm text-[#8A8FA8]">아직 기록한 자산이 없습니다. 요약 아래의 ‘월급날 자산’ 칸에 적어 보세요.</div>}
     </div>

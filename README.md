@@ -400,6 +400,10 @@ Phase 5 승인 → Phase 6 반응형 웹 → **Phase 7 배포 준비**.
 차이를 함께 보여줍니다. `그래프로 보기` 버튼은 자산 변화 선 그래프와 최근 여섯 번의
 월급 주기별 수입·지출·저축 막대 그래프를 엽니다.
 
+같은 칸의 `여행 자금`에는 여행을 위해 모아 둔 돈을 따로 적습니다. 자산 총액에 더해지지 않는 별도
+기록이며 비워 두면 0원입니다. 여행 자금을 한 번이라도 적으면 자산 그래프 위에 `자산 / 여행 자금`
+전환 버튼이 생겨, 같은 그래프에서 여행 자금이 모이는 흐름을 볼 수 있습니다.
+
 건강 > 몸무게의 그래프 위에는 `마운자로 일정` 카드가 있습니다. 맞은 날짜를 저장하면
 가장 최근 접종일로부터 2주 뒤가 다음 예정일이 되고, 그 뒤 예정일도 2주 간격으로
 표시합니다. `1주일 미루기`는 다음 예정일과 이후 예정일을 모두 1주일씩 뒤로 보내며
@@ -437,7 +441,7 @@ Phase 5 승인 → Phase 6 반응형 웹 → **Phase 7 배포 준비**.
 | PUT | /api/ledger/today/status | 오늘 `가계부 쓰기` 완료·취소 (`{"completed": true}`) |
 | PUT | /api/body/meals/today/status | 오늘 `식단 기록` 완료·취소 |
 | GET / PUT | /api/ledger/goal | 절제 저금통의 1년 목표와 현재 기간 / 목표 저장(`{"target_amount"}`) |
-| GET / PUT | /api/ledger/assets | 자산 기록 목록 / 날짜별 저장(`{"snapshot_date", "amount"}`) |
+| GET / PUT | /api/ledger/assets | 자산 기록 목록 / 날짜별 저장(`{"snapshot_date", "amount", "travel_amount"}`, 여행 자금은 생략하면 0) |
 | DELETE | /api/ledger/assets/{id} | 자산 기록 삭제 |
 | GET / POST | /api/body/injections | 마운자로 기록·예정일 조회 / 맞은 날짜 기록 |
 | POST | /api/body/injections/shift | 예정일 1주일 미루기(`{"weeks": 1}`) 또는 취소(`-1`) |

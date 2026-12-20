@@ -304,9 +304,13 @@ asset_snapshots = Table(
     # Total assets in whole won on one day; the ledger asks for it each payday.
     Column("snapshot_date", Date, nullable=False, unique=True, index=True),
     Column("amount", BigInteger, nullable=False),
+    # Money set aside for travel on the same day. Tracked next to the total, not
+    # added to it; 0 means nothing was entered.
+    Column("travel_amount", BigInteger, nullable=False, server_default="0"),
     Column("created_at", UTCDateTime(), nullable=False),
     Column("updated_at", UTCDateTime(), nullable=False),
     CheckConstraint("amount >= 0 AND amount <= 1000000000000"),
+    CheckConstraint("travel_amount >= 0 AND travel_amount <= 1000000000000"),
     sqlite_autoincrement=True,
 )
 
@@ -465,6 +469,15 @@ class Database:
                     )
             self._migrate_monthly_cadence()
         self._migrate_ledger_entry_types()
+        if "asset_snapshots" in inspect(self.engine).get_table_names():
+            asset_columns = {
+                column["name"] for column in inspect(self.engine).get_columns("asset_snapshots")
+            }
+            if "travel_amount" not in asset_columns:
+                with self.engine.begin() as connection:
+                    connection.exec_driver_sql(
+                        "ALTER TABLE asset_snapshots ADD COLUMN travel_amount BIGINT NOT NULL DEFAULT 0"
+                    )
         if self.is_sqlite and "today_items" in inspect(self.engine).get_table_names():
             columns = {column["name"] for column in inspect(self.engine).get_columns("today_items")}
             with self.engine.begin() as connection:

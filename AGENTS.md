@@ -2344,3 +2344,28 @@ statements that the responsive frontend is absent. Phase 7 has not been started.
 - Verified (2026-12-14 17:07 KST): the owner pressed the button and it worked;
   the Render log shows `POST /api/body/workouts/week/plan` 200 on `gpt-6-luna`.
   The diet review on `gpt-6.1-terra` has not run yet.
+
+## 2026-12-20 - Local draft: travel fund next to the payday assets
+
+- Owner request: add a "여행 비용 모으기" item to the assets area.
+- Interpretation (mine, not confirmed): a second amount on each payday asset
+  record, tracked separately from the total and not added to it. No target
+  amount was asked for, so there is no goal bar.
+- `asset_snapshots.travel_amount` (BIGINT NOT NULL DEFAULT 0). New databases get
+  it from `create_all`; existing ones get `ALTER TABLE asset_snapshots ADD
+  COLUMN travel_amount BIGINT NOT NULL DEFAULT 0` at startup when the column is
+  missing (same statement for SQLite and PostgreSQL). `AssetSnapshotInput`
+  accepts `travel_amount` with default 0, so an older frontend keeps working.
+- Frontend: the payday asset card has a "여행 자금" field and shows its change
+  against the previous record; the asset chart gets a "자산 / 여행 자금" switch
+  once any record has a travel amount (one axis for both would flatten the
+  smaller line).
+- Verification: 261 backend tests passed (2 new, including an old SQLite table
+  gaining the column with its row kept); tsc, ESLint and the Vinext production
+  build passed; in the local preview the existing preview database was migrated
+  in place, a travel amount was saved and the chart switch worked; no horizontal
+  overflow at 375px.
+- Not verified: the ALTER on real PostgreSQL. Production `asset_snapshots` is
+  expected to be empty until the ledger opens on 2026-12-25.
+- The owner approved the draft and asked to deploy it. Release check: branch in
+  sync with origin/main, secret-pattern scan clean, Worker deploy dry run passed.

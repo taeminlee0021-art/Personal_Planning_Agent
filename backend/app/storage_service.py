@@ -1144,6 +1144,7 @@ class DatabasePlanningService:
             values = {
                 "snapshot_date": value.snapshot_date,
                 "amount": value.amount,
+                "travel_amount": value.travel_amount,
                 "created_at": existing[0]["created_at"] if existing else now,
                 "updated_at": now,
             }

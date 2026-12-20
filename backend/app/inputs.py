@@ -101,6 +101,8 @@ class LedgerGoalInput(Model):
 class AssetSnapshotInput(Model):
     snapshot_date: date
     amount: int = Field(ge=0, le=1_000_000_000_000, strict=True)
+    # Travel fund on that day; optional so older clients keep working.
+    travel_amount: int = Field(default=0, ge=0, le=1_000_000_000_000, strict=True)
 
 
 class InjectionRecordInput(Model):

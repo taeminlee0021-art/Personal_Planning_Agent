@@ -296,6 +296,8 @@ export interface AssetSnapshot {
   id: number
   snapshot_date: string
   amount: number
+  // Travel fund on the same day; 0 when nothing was entered.
+  travel_amount: number
   created_at: string
   updated_at: string
 }
