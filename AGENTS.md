@@ -2416,5 +2416,18 @@ statements that the responsive frontend is absent. Phase 7 has not been started.
   saved on three different days, the prompt turned completed after the answer,
   a never-taken supplement was deleted and a taken one archived with its
   history; no horizontal overflow at 375px with nine menu items.
-- Not verified: the new tables on real PostgreSQL. Not committed or deployed;
-  waiting for the owner's go-ahead.
+- The owner approved the draft and asked to deploy it. Release check: branch in
+  sync with origin/main, secret-pattern scan clean, Worker deploy dry run passed.
+- Deployment (2026-12-25): GitHub main `3660b7c`. Only new tables are added, so
+  no Neon backup branch was taken. The Render dashboard was logged out; the
+  owner logged in and manual "Deploy latest commit" on
+  `personal-planning-agent-api-64ij` went live about 07:54 KST (`/health` 200,
+  OpenAPI lists the four `/api/supplements` paths, unauthenticated calls 401).
+  A read-only query on the Neon production branch then showed `supplements`,
+  `supplement_intakes` and `supplement_days` with the expected columns and no
+  rows, and 1058 Today items, so the tables are verified on real PostgreSQL.
+  The owner ran the Worker deploy from PowerShell: version `aa47c3ea` (07:55
+  KST) is live with the APP_INTERNAL_TOKEN secret retained and `/`,
+  `/api/health`, `/api/supplements` still 302 to Access without login.
+  Not confirmed by the owner in the live app yet. The ChatGPT Sites frontend
+  still needs the owner's Codex publish from main.
