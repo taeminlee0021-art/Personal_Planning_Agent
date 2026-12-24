@@ -7,10 +7,10 @@ from app.api.schemas import (
     RecurringTaskResponse, ScheduleResponse, ScheduleStatusUpdate, TaskCreate, TaskUpdate, TodayItemResponse,
     TodayItemsReorder, TodayItemUpdate, WeightRecordResponse, WorkoutSessionResponse, WorkoutSettingsResponse, WorkoutWeekResponse, GratitudeEntryResponse, PhotoResponse,
     TodayPromptStatusUpdate, LedgerEntryResponse, LedgerSettingsResponse, LedgerGoalResponse,
-    AssetSnapshotResponse, InjectionStateResponse, BucketItemResponse,
+    AssetSnapshotResponse, InjectionStateResponse, BucketItemResponse, SupplementStateResponse,
 )
 from app.actions import ActionResponse, ActionService, ApprovalSelection
-from app.inputs import BodySettingsInput, MealEntryInput, RecurringTaskInput, ScheduleInput, TodayItemInput, WeightRecordInput, WorkoutSessionInput, WorkoutSettingsInput, GratitudeEntryInput, BucketItemInput, LedgerEntryInput, LedgerGoalInput, AssetSnapshotInput, InjectionRecordInput, InjectionShiftInput, PhotoInput, PhotoCaptionInput, PhotosReorderInput
+from app.inputs import BodySettingsInput, MealEntryInput, RecurringTaskInput, ScheduleInput, TodayItemInput, WeightRecordInput, WorkoutSessionInput, WorkoutSettingsInput, GratitudeEntryInput, BucketItemInput, SupplementInput, SupplementIntakeInput, SupplementDayInput, LedgerEntryInput, LedgerGoalInput, AssetSnapshotInput, InjectionRecordInput, InjectionShiftInput, PhotoInput, PhotoCaptionInput, PhotosReorderInput
 from app.models import Task
 from app.planning import Preferences
 from app.storage_service import DatabasePlanningService
@@ -314,6 +314,34 @@ def save_asset_snapshot(value: AssetSnapshotInput, service: Service):
 def delete_asset_snapshot(identifier: Identifier, service: Service):
     service.delete_asset_snapshot(identifier)
     return Response(status_code=204)
+
+
+@router.get("/supplements", response_model=SupplementStateResponse, tags=["Supplements"])
+def supplement_state(service: Service):
+    """The list, the last 90 days of checks and answers, and per-supplement counts."""
+    return service.get_supplement_state()
+
+
+@router.post("/supplements", response_model=SupplementStateResponse, status_code=201, tags=["Supplements"])
+def add_supplement(value: SupplementInput, service: Service):
+    return service.add_supplement(value)
+
+
+@router.put("/supplements/day", response_model=SupplementStateResponse, tags=["Supplements"])
+def set_supplement_day(value: SupplementDayInput, service: Service):
+    """Answer (or clear) whether the day was dizzy; an answer completes that day's prompt."""
+    return service.set_supplement_day(value)
+
+
+@router.put("/supplements/{identifier}/intake", response_model=SupplementStateResponse, tags=["Supplements"])
+def set_supplement_intake(identifier: Identifier, value: SupplementIntakeInput, service: Service):
+    return service.set_supplement_intake(identifier, value)
+
+
+@router.delete("/supplements/{identifier}", response_model=SupplementStateResponse, tags=["Supplements"])
+def delete_supplement(identifier: Identifier, service: Service):
+    """Removes it from the list; one with intake history is archived, not erased."""
+    return service.delete_supplement(identifier)
 
 
 @router.get("/bucket-list", response_model=list[BucketItemResponse], tags=["Bucket list"])

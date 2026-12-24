@@ -180,6 +180,36 @@ class BucketItemResponse(BucketItemInput):
     updated_at: AwareDatetime
 
 
+class SupplementResponse(Model):
+    id: int
+    name: str
+    # Set when it was removed from the daily list but kept for its history.
+    archived_on: date | None
+    created_at: AwareDatetime
+
+
+class SupplementDayResponse(Model):
+    record_date: date
+    taken_ids: list[int]
+    dizzy: bool | None
+
+
+class SupplementSummaryResponse(Model):
+    """Counts over the days that have a dizziness answer."""
+    supplement_id: int
+    taken_days: int
+    taken_dizzy_days: int
+    skipped_days: int
+    skipped_dizzy_days: int
+
+
+class SupplementStateResponse(Model):
+    today: date
+    supplements: list[SupplementResponse]
+    days: list[SupplementDayResponse]
+    summary: list[SupplementSummaryResponse]
+
+
 class LedgerEntryResponse(LedgerEntryInput):
     id: int
     entry_date: date

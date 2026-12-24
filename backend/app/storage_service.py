@@ -5,7 +5,7 @@ from datetime import date, datetime, time, timedelta
 
 from app import database as db
 from app.errors import ConflictError
-from app.inputs import BodySettingsInput, ManualPlanInput, MealEntryInput, RecurringTaskInput, ScheduleInput, TodayItemInput, WeightRecordInput, WorkoutSessionInput, WorkoutSettingsInput, GratitudeEntryInput, BucketItemInput, LedgerEntryInput, LedgerGoalInput, AssetSnapshotInput, InjectionRecordInput, InjectionShiftInput, PhotoInput, PhotoCaptionInput
+from app.inputs import BodySettingsInput, ManualPlanInput, MealEntryInput, RecurringTaskInput, ScheduleInput, TodayItemInput, WeightRecordInput, WorkoutSessionInput, WorkoutSettingsInput, GratitudeEntryInput, BucketItemInput, SupplementInput, SupplementIntakeInput, SupplementDayInput, LedgerEntryInput, LedgerGoalInput, AssetSnapshotInput, InjectionRecordInput, InjectionShiftInput, PhotoInput, PhotoCaptionInput
 from app.diet import DietAnalysis
 from app.workout import MUSCLE_GROUP_LABELS, WorkoutPlan
 from app.models import Proposal, Task
@@ -59,6 +59,13 @@ def ledger_goal_period(today):
 # "기록 완료" on the diet tab, because one saved meal does not finish a day.
 DIET_LOG_PROMPT = "식단 기록"
 DAILY_DIET_PROMPT = True
+
+# Daily nudge to tick off supplements. It completes once the owner has answered
+# whether that day was dizzy, which is the point of keeping the record.
+SUPPLEMENT_PROMPT = "영양제 기록"
+DAILY_SUPPLEMENT_PROMPT = True
+MAX_ACTIVE_SUPPLEMENTS = 30
+SUPPLEMENT_HISTORY_DAYS = 90
 
 # On each payday the ledger also asks for a total-assets snapshot; saving one
 # for that date completes the prompt.
@@ -298,6 +305,9 @@ class DatabasePlanningService:
                     db.asset_snapshots, db.asset_snapshots.c.snapshot_date == item_date))))
         if DAILY_DIET_PROMPT:
             prompt_specs.append((DIET_LOG_PROMPT, False))
+        if DAILY_SUPPLEMENT_PROMPT:
+            prompt_specs.append((SUPPLEMENT_PROMPT, bool(repository.list(
+                db.supplement_days, db.supplement_days.c.record_date == item_date))))
         # Shown on the planned day and, if nothing was decided, on later days too.
         # Only "today" gets one so that an overdue plan does not fill past days.
         injection_due = self._injection_schedule(repository)[2]
@@ -1026,6 +1036,126 @@ class DatabasePlanningService:
         with self.database.transaction(write=True) as repository:
             repository.get(db.bucket_items, identifier)
             repository.delete(db.bucket_items, identifier)
+
+    def _supplement_state(self, repository):
+        today = self.current_time().date()
+        rows = repository.list(db.supplements)
+        taken = {}
+        for intake in repository.list(db.supplement_intakes):
+            taken.setdefault(intake["intake_date"], set()).add(intake["supplement_id"])
+        answers = {row["record_date"]: row["dizzy"] for row in repository.list(db.supplement_days)}
+        since = today - timedelta(days=SUPPLEMENT_HISTORY_DAYS - 1)
+        summary = []
+        for row in rows:
+            own = {day for day, identifiers in taken.items() if row["id"] in identifiers}
+            # Every answered day without a tick counts as "not taken", including days before it
+            # was listed or after it was removed: those are the days to compare against.
+            counts = {"supplement_id": row["id"], "taken_days": 0, "taken_dizzy_days": 0,
+                      "skipped_days": 0, "skipped_dizzy_days": 0}
+            for day, dizzy in answers.items():
+                if day in own:
+                    counts["taken_days"] += 1
+                    counts["taken_dizzy_days"] += int(dizzy)
+                else:
+                    counts["skipped_days"] += 1
+                    counts["skipped_dizzy_days"] += int(dizzy)
+            summary.append(counts)
+        return {
+            "today": today.isoformat(),
+            "supplements": [{"id": row["id"], "name": row["name"],
+                             "archived_on": row["archived_on"].isoformat() if row["archived_on"] else None,
+                             "created_at": aware(row["created_at"]).isoformat()} for row in rows],
+            "days": [{"record_date": day.isoformat(), "taken_ids": sorted(taken.get(day, ())),
+                      "dizzy": answers.get(day)}
+                     for day in sorted(set(taken) | set(answers), reverse=True) if day >= since],
+            "summary": summary,
+        }
+
+    def get_supplement_state(self):
+        with self.database.transaction() as repository:
+            return self._supplement_state(repository)
+
+    def add_supplement(self, value: SupplementInput):
+        value = SupplementInput.model_validate(value.model_dump())
+        now = self.current_time()
+        with self.database.transaction(write=True) as repository:
+            rows = repository.list(db.supplements)
+            same = [row for row in rows if row["name"].casefold() == value.name.casefold()]
+            if any(row["archived_on"] is None for row in same):
+                raise ConflictError("이미 목록에 있는 영양제입니다.")
+            if sum(row["archived_on"] is None for row in rows) >= MAX_ACTIVE_SUPPLEMENTS:
+                raise ConflictError(f"영양제는 {MAX_ACTIVE_SUPPLEMENTS}개까지 등록할 수 있습니다.")
+            if same:
+                # Adding a removed name again brings it back together with its history.
+                repository.update(db.supplements, same[-1]["id"], {
+                    "name": value.name, "archived_on": None, "updated_at": now})
+            else:
+                repository.insert(db.supplements, {
+                    "name": value.name, "archived_on": None, "created_at": now, "updated_at": now})
+            return self._supplement_state(repository)
+
+    def delete_supplement(self, identifier):
+        now = self.current_time()
+        with self.database.transaction(write=True) as repository:
+            row = repository.get(db.supplements, identifier)
+            if repository.list(db.supplement_intakes,
+                               db.supplement_intakes.c.supplement_id == identifier):
+                # Past checks are the evidence the owner is collecting, so keep them.
+                if row["archived_on"] is None:
+                    repository.update(db.supplements, identifier, {
+                        "archived_on": now.date(), "updated_at": now})
+            else:
+                repository.delete(db.supplements, identifier)
+            return self._supplement_state(repository)
+
+    def _supplement_day(self, record_date):
+        today = self.current_time().date()
+        day = record_date or today
+        if day > today:
+            raise ConflictError("미래 날짜는 기록할 수 없습니다.")
+        return day
+
+    def set_supplement_intake(self, identifier, value: SupplementIntakeInput):
+        value = SupplementIntakeInput.model_validate(value.model_dump())
+        day = self._supplement_day(value.record_date)
+        with self.database.transaction(write=True) as repository:
+            row = repository.get(db.supplements, identifier)
+            intakes = db.supplement_intakes
+            existing = repository.list(intakes, intakes.c.supplement_id == identifier,
+                                       intakes.c.intake_date == day)
+            if value.taken and not existing:
+                if row["archived_on"] is not None:
+                    raise ConflictError("목록에서 뺀 영양제입니다. 다시 추가한 뒤 체크해 주세요.")
+                repository.insert(intakes, {"supplement_id": identifier, "intake_date": day,
+                                            "created_at": self.current_time()})
+            elif not value.taken and existing:
+                repository.delete(intakes, existing[0]["id"])
+            return self._supplement_state(repository)
+
+    def set_supplement_day(self, value: SupplementDayInput):
+        value = SupplementDayInput.model_validate(value.model_dump())
+        day = self._supplement_day(value.record_date)
+        now = self.current_time()
+        answered = value.dizzy is not None
+        with self.database.transaction(write=True) as repository:
+            days = db.supplement_days
+            existing = repository.list(days, days.c.record_date == day)
+            if not answered:
+                if existing:
+                    repository.delete(days, existing[0]["id"])
+            elif existing:
+                repository.update(days, existing[0]["id"], {"dizzy": value.dizzy, "updated_at": now})
+            else:
+                repository.insert(days, {"record_date": day, "dizzy": value.dizzy, "updated_at": now})
+            # The day's checklist prompt mirrors whether the question was answered.
+            for prompt in self._protected_prompts(repository, SUPPLEMENT_PROMPT):
+                if prompt["item_date"] == day and (prompt["status"] == "COMPLETED") != answered:
+                    repository.update(db.today_items, prompt["id"], {
+                        "status": "COMPLETED" if answered else "TODO",
+                        "completion_count": 1 if answered else 0,
+                        "updated_at": now,
+                    })
+            return self._supplement_state(repository)
 
     def get_ledger_settings(self):
         start = ledger_start_date()

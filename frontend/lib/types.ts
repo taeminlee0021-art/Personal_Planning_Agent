@@ -251,6 +251,37 @@ export interface GratitudeEntry {
 export type GratitudeDraft = Pick<GratitudeEntry, "entry_date" | "content">
 
 // completed_on is the day the item was ticked off; it is null while the item is still open.
+export interface Supplement {
+  id: number
+  name: string
+  // Set once it was removed from the daily list but kept for its history.
+  archived_on: string | null
+  created_at: string
+}
+
+export interface SupplementDay {
+  record_date: string
+  taken_ids: number[]
+  // The answer to "were you dizzy that day?"; null while unanswered.
+  dizzy: boolean | null
+}
+
+// Counted over the days that have a dizziness answer.
+export interface SupplementSummary {
+  supplement_id: number
+  taken_days: number
+  taken_dizzy_days: number
+  skipped_days: number
+  skipped_dizzy_days: number
+}
+
+export interface SupplementState {
+  today: string
+  supplements: Supplement[]
+  days: SupplementDay[]
+  summary: SupplementSummary[]
+}
+
 export interface BucketItem {
   id: number
   year: number

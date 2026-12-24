@@ -1,4 +1,4 @@
-import type { ActionSelection, AgentResponse, BodySettings, DietReview, FixedSchedule, FoodNutrition, MealDraft, MealEntry, PendingAction, Photo, PhotoDraft, Plan, Preferences, RecurringTask, RecurringTaskDraft, ScheduleDraft, Task, TaskDraft, TodayItem, WeightRecord, WorkoutSession, WorkoutSessionDraft, WorkoutSettings, WorkoutWeek, GratitudeEntry, GratitudeDraft, BucketDraft, BucketItem, LedgerDraft, LedgerEntry, LedgerSettings, LedgerGoal, AssetSnapshot, InjectionState } from "@/lib/types"
+import type { SupplementState, ActionSelection, AgentResponse, BodySettings, DietReview, FixedSchedule, FoodNutrition, MealDraft, MealEntry, PendingAction, Photo, PhotoDraft, Plan, Preferences, RecurringTask, RecurringTaskDraft, ScheduleDraft, Task, TaskDraft, TodayItem, WeightRecord, WorkoutSession, WorkoutSessionDraft, WorkoutSettings, WorkoutWeek, GratitudeEntry, GratitudeDraft, BucketDraft, BucketItem, LedgerDraft, LedgerEntry, LedgerSettings, LedgerGoal, AssetSnapshot, InjectionState } from "@/lib/types"
 
 export class ApiError extends Error {
   constructor(message: string, public status: number) {
@@ -60,6 +60,11 @@ export const api = {
   createGratitudeEntry: (value: GratitudeDraft) => request<GratitudeEntry>("/gratitude", { method: "POST", body: JSON.stringify(value) }),
   updateGratitudeEntry: (id: number, value: GratitudeDraft) => request<GratitudeEntry>(`/gratitude/${id}`, { method: "PUT", body: JSON.stringify(value) }),
   deleteGratitudeEntry: (id: number) => request<void>(`/gratitude/${id}`, { method: "DELETE" }),
+  supplementState: () => request<SupplementState>("/supplements"),
+  addSupplement: (name: string) => request<SupplementState>("/supplements", { method: "POST", body: JSON.stringify({ name }) }),
+  deleteSupplement: (id: number) => request<SupplementState>(`/supplements/${id}`, { method: "DELETE" }),
+  setSupplementIntake: (id: number, record_date: string, taken: boolean) => request<SupplementState>(`/supplements/${id}/intake`, { method: "PUT", body: JSON.stringify({ record_date, taken }) }),
+  setSupplementDay: (record_date: string, dizzy: boolean | null) => request<SupplementState>("/supplements/day", { method: "PUT", body: JSON.stringify({ record_date, dizzy }) }),
   bucketItems: () => request<BucketItem[]>("/bucket-list"),
   createBucketItem: (value: BucketDraft) => request<BucketItem>("/bucket-list", { method: "POST", body: JSON.stringify(value) }),
   updateBucketItem: (id: number, value: BucketDraft) => request<BucketItem>(`/bucket-list/${id}`, { method: "PUT", body: JSON.stringify(value) }),

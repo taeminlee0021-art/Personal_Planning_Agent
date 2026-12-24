@@ -266,6 +266,39 @@ bucket_items = Table(
     sqlite_autoincrement=True,
 )
 
+# Supplements the owner takes, kept to find which one brings on dizziness.
+# Removing one that already has intake history only archives it (archived_on).
+supplements = Table(
+    "supplements", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("name", String(60), nullable=False),
+    Column("archived_on", Date),
+    Column("created_at", UTCDateTime(), nullable=False),
+    Column("updated_at", UTCDateTime(), nullable=False),
+    sqlite_autoincrement=True,
+)
+
+# One row per supplement and day it was taken; no row means it was not taken.
+supplement_intakes = Table(
+    "supplement_intakes", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("supplement_id", ForeignKey("supplements.id", ondelete="CASCADE"), nullable=False, index=True),
+    Column("intake_date", Date, nullable=False, index=True),
+    Column("created_at", UTCDateTime(), nullable=False),
+    UniqueConstraint("supplement_id", "intake_date", name="uq_supplement_intakes_supplement_date"),
+    sqlite_autoincrement=True,
+)
+
+# The owner's answer to "were you dizzy that day?"; no row means not answered.
+supplement_days = Table(
+    "supplement_days", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("record_date", Date, nullable=False, unique=True, index=True),
+    Column("dizzy", Boolean, nullable=False),
+    Column("updated_at", UTCDateTime(), nullable=False),
+    sqlite_autoincrement=True,
+)
+
 ledger_entries = Table(
     "ledger_entries", metadata,
     Column("id", Integer, primary_key=True),

@@ -2382,3 +2382,39 @@ statements that the responsive frontend is absent. Phase 7 has not been started.
   The travel fund field sits inside the ledger page, so the owner first sees it
   when the ledger opens on 2026-12-25; it is not confirmed in the live app yet.
   The ChatGPT Sites frontend still needs the owner's Codex publish from main.
+
+## 2026-12-24 - Local draft: supplements checklist to find what causes dizziness
+
+- Owner request: add a supplements item that appears every day like the
+  gratitude diary, with a list that can be saved and deleted and checked off.
+  Purpose stated by the owner: something they take makes them dizzy and they
+  want to find which one.
+- Interpretation (mine, not confirmed): the request did not ask for a
+  dizziness record, but checks alone cannot answer the question, so each day
+  also takes one answer ("괜찮았어요" / "어지러웠어요") and the page compares,
+  per supplement, dizzy days among taken and not-taken days. It is a separate
+  "영양제" menu (mobile label "영양"), not a tab under 건강.
+- Tables (all new, created by `create_all`; no change to existing tables):
+  `supplements` (name, `archived_on`), `supplement_intakes` (supplement and
+  day, unique; a row means taken), `supplement_days` (day unique, `dizzy`; a
+  row means answered).
+- Today prompt `영양제 기록` (`DAILY_SUPPLEMENT_PROMPT`) is added every day and
+  completes when that day's dizziness answer exists, not when every supplement
+  is ticked, so leaving one out on purpose still finishes the day. Clearing the
+  answer reopens it. Tests switch it off in `conftest.py` like the other nudges.
+- Counting rule: only answered days count; an answered day without a tick is a
+  "not taken" day, including days before a supplement was listed and after it
+  was removed. Deleting a supplement with intake history archives it (history
+  and comparison stay, adding the same name restores it); one never taken is
+  deleted. Future dates are rejected; at most 30 active supplements.
+- The page states that it is a reference record, not a diagnosis, and suggests
+  seeing a doctor or pharmacist if symptoms continue. No medical advice beyond
+  that.
+- Verification: 267 backend tests passed (6 new in `test_supplements.py`); tsc,
+  ESLint and the Vinext production build passed; in the local preview the Today
+  prompt opened the page, three supplements were added, checks and answers were
+  saved on three different days, the prompt turned completed after the answer,
+  a never-taken supplement was deleted and a taken one archived with its
+  history; no horizontal overflow at 375px with nine menu items.
+- Not verified: the new tables on real PostgreSQL. Not committed or deployed;
+  waiting for the owner's go-ahead.

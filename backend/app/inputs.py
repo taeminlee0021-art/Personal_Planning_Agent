@@ -77,6 +77,22 @@ class BucketItemInput(Model):
     completed: bool = Field(default=False, strict=True)
 
 
+class SupplementInput(Model):
+    name: str = Field(min_length=1, max_length=60)
+
+
+class SupplementIntakeInput(Model):
+    # Omitted means today (Asia/Seoul).
+    record_date: date | None = None
+    taken: bool = Field(strict=True)
+
+
+class SupplementDayInput(Model):
+    record_date: date | None = None
+    # true/false answers "were you dizzy that day?"; null takes the answer back.
+    dizzy: bool | None = Field(strict=True)
+
+
 class LedgerEntryInput(Model):
     entry_date: date | None = None
     entry_type: Literal["EXPENSE", "INCOME", "SAVING", "RESISTED"]
