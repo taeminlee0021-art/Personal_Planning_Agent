@@ -64,6 +64,7 @@ export const api = {
   addSupplement: (name: string) => request<SupplementState>("/supplements", { method: "POST", body: JSON.stringify({ name }) }),
   deleteSupplement: (id: number) => request<SupplementState>(`/supplements/${id}`, { method: "DELETE" }),
   setSupplementIntake: (id: number, record_date: string, taken: boolean) => request<SupplementState>(`/supplements/${id}/intake`, { method: "PUT", body: JSON.stringify({ record_date, taken }) }),
+  setSupplementTodayStatus: (completed: boolean) => request<TodayItem>("/supplements/today/status", { method: "PUT", body: JSON.stringify({ completed }) }),
   setSupplementDay: (record_date: string, dizzy: boolean | null) => request<SupplementState>("/supplements/day", { method: "PUT", body: JSON.stringify({ record_date, dizzy }) }),
   bucketItems: () => request<BucketItem[]>("/bucket-list"),
   createBucketItem: (value: BucketDraft) => request<BucketItem>("/bucket-list", { method: "POST", body: JSON.stringify(value) }),

@@ -1,8 +1,8 @@
 "use client"
 
 import { FormEvent, useState } from "react"
-import { ChevronLeft, ChevronRight, Frown, Pill, Plus, Smile, Trash2 } from "lucide-react"
-import type { Supplement, SupplementState } from "@/lib/types"
+import { Check, ChevronLeft, ChevronRight, Frown, Pill, Plus, Smile, Trash2, Undo2 } from "lucide-react"
+import type { Supplement, SupplementState, TodayItem } from "@/lib/types"
 import { dateKey, formatDate } from "@/components/planner/helpers"
 import { LoadingCards } from "@/components/planner/shared"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog"
@@ -29,7 +29,18 @@ function RateRow({ label, days, dizzy, color }: { label: string; days: number; d
   </div>
 }
 
-export function SupplementView({ loading, state, addSupplement, removeSupplement, toggleIntake, setDizzy }: {
+// The two answers to "were you dizzy after that day's supplements?"; pressing the chosen one again clears it.
+function DizzyButtons({ label, dizzy, disabled, answer }: { label: string; dizzy: boolean | null; disabled: boolean; answer: (value: boolean | null) => void }) {
+  return <div role="group" aria-label={label} className="mt-3 grid grid-cols-2 gap-2">
+    <Button type="button" variant="outline" aria-pressed={dizzy === false} disabled={disabled} onClick={() => answer(dizzy === false ? null : false)} className={`h-11 min-w-0 gap-1.5 px-2 text-sm ${dizzy === false ? "border-[#7CC79A] bg-[#E3F4EA] text-[#2F7A4F] hover:bg-[#D6EEDF] hover:text-[#2F7A4F]" : "bg-white text-[#5A6185]"}`}><Smile />괜찮았어요</Button>
+    <Button type="button" variant="outline" aria-pressed={dizzy === true} disabled={disabled} onClick={() => answer(dizzy === true ? null : true)} className={`h-11 min-w-0 gap-1.5 px-2 text-sm ${dizzy === true ? "border-[#F4A3C0] bg-[#FDE7EF] text-[#C2497A] hover:bg-[#FBD9E6] hover:text-[#C2497A]" : "bg-white text-[#5A6185]"}`}><Frown />어지러웠어요</Button>
+  </div>
+}
+
+export function SupplementView({ loading, state, addSupplement, removeSupplement, toggleIntake, setDizzy, todayPrompt, setTodayDone }: {
+  // Today's "영양제 기록" checklist item; "기록 완료" on this page settles it.
+  todayPrompt: TodayItem | undefined
+  setTodayDone: (completed: boolean) => Promise<void>
   loading: boolean
   state: SupplementState
   addSupplement: (name: string) => Promise<boolean>
@@ -41,7 +52,7 @@ export function SupplementView({ loading, state, addSupplement, removeSupplement
   const [day, setDay] = useState(today)
   const [name, setName] = useState("")
   const [adding, setAdding] = useState(false)
-  const [pending, setPending] = useState<number | "dizzy" | null>(null)
+  const [pending, setPending] = useState<number | "dizzy" | "done" | null>(null)
 
   const record = state.days.find((item) => item.record_date === day)
   const takenIds = new Set(record?.taken_ids ?? [])
@@ -55,6 +66,12 @@ export function SupplementView({ loading, state, addSupplement, removeSupplement
     .sort((left, right) => right.gap - left.gap || left.supplement_id - right.supplement_id)
   const answeredDays = state.days.filter((item) => item.dizzy !== null).length
   const dayText = formatDate(noon(day), { month: "long", day: "numeric", weekday: "short" })
+  const done = todayPrompt?.status === "COMPLETED"
+  // Dizziness shows up later, so each day is asked about on the following day.
+  const yesterday = shiftDay(today, -1)
+  const yesterdayRecord = state.days.find((item) => item.record_date === yesterday)
+  const yesterdayNames = (yesterdayRecord?.taken_ids ?? []).map((id) => byId.get(id)?.name).filter(Boolean)
+  const askYesterday = state.supplements.length > 0 && day !== yesterday && (yesterdayRecord?.dizzy ?? null) === null
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -62,6 +79,12 @@ export function SupplementView({ loading, state, addSupplement, removeSupplement
     if (!value) return
     setAdding(true)
     try { if (await addSupplement(value)) setName("") } finally { setAdding(false) }
+  }
+
+  async function settle(completed: boolean) {
+    if (pending !== null) return
+    setPending("done")
+    try { await setTodayDone(completed) } finally { setPending(null) }
   }
 
   async function run(key: number | "dizzy", action: () => Promise<boolean>) {
@@ -73,7 +96,13 @@ export function SupplementView({ loading, state, addSupplement, removeSupplement
   if (loading) return <LoadingCards />
 
   return <section aria-labelledby="supplement-heading">
-    <div className="mb-6"><p className="mb-1 text-sm font-semibold text-[#E85D8E]">SUPPLEMENTS</p><h2 id="supplement-heading" className="font-display text-xl text-[#2B3561] md:text-2xl">먹은 영양제와 그날의 컨디션을 남겨요</h2><p className="mt-2 text-sm text-[#8A8FA8]">먹은 것에 체크하고 어지러웠는지 답해 두면, 어떤 영양제를 먹은 날 어지러운지 비교해 볼 수 있습니다.</p></div>
+    <div className="mb-6"><p className="mb-1 text-sm font-semibold text-[#E85D8E]">SUPPLEMENTS</p><h2 id="supplement-heading" className="font-display text-xl text-[#2B3561] md:text-2xl">먹은 영양제와 그날의 컨디션을 남겨요</h2><p className="mt-2 text-sm text-[#8A8FA8]">목록을 만들어 두고 그날 먹은 것에 체크합니다. 어지러웠는지는 다음 날 답하고, 쌓이면 어떤 영양제를 먹은 날 어지러운지 비교해 볼 수 있습니다.</p></div>
+
+    {askYesterday && <div className="mb-6 rounded-[1.35rem] border border-[#F2DE9A] bg-[#FFFBEA] p-4 sm:p-5">
+      <p className="text-sm font-bold text-[#2F3660]">어제({formatDate(noon(yesterday), { month: "long", day: "numeric" })}) 먹고 나서 어지러웠나요?</p>
+      <p className="mt-1 break-words text-xs leading-5 text-[#6B5410]">어제 먹은 것: {yesterdayNames.length ? yesterdayNames.join(", ") : "체크한 것 없음"}</p>
+      <div className="sm:max-w-md"><DizzyButtons label="어제 먹고 나서 어지러웠는지" dizzy={null} disabled={pending !== null} answer={(value) => void run("dizzy", () => setDizzy(yesterday, value))} /></div>
+    </div>}
 
     <div className="grid gap-6 lg:grid-cols-2">
       <div className="h-fit rounded-[1.35rem] border border-[#F0D3E0] bg-white p-5 shadow-[0_8px_24px_rgba(34,64,53,0.08)] sm:p-6">
@@ -95,14 +124,20 @@ export function SupplementView({ loading, state, addSupplement, removeSupplement
           <Button type="submit" disabled={adding || !name.trim()} className="h-11 shrink-0 bg-[#F48FB1] text-[#2B3561] hover:bg-[#F27AA5]"><Plus />추가</Button>
         </form>
 
-        <div className="mt-5 rounded-2xl bg-[#FBF9FC] p-4">
-          <p className="text-sm font-bold text-[#2F3660]">이날 어지러웠나요?</p>
-          <div role="group" aria-label="이날 어지러웠는지" className="mt-3 grid grid-cols-2 gap-2">
-            <Button type="button" variant="outline" aria-pressed={dizzy === false} disabled={pending !== null} onClick={() => void run("dizzy", () => setDizzy(day, dizzy === false ? null : false))} className={`h-11 min-w-0 gap-1.5 px-2 text-sm ${dizzy === false ? "border-[#7CC79A] bg-[#E3F4EA] text-[#2F7A4F] hover:bg-[#D6EEDF] hover:text-[#2F7A4F]" : "bg-white text-[#5A6185]"}`}><Smile />괜찮았어요</Button>
-            <Button type="button" variant="outline" aria-pressed={dizzy === true} disabled={pending !== null} onClick={() => void run("dizzy", () => setDizzy(day, dizzy === true ? null : true))} className={`h-11 min-w-0 gap-1.5 px-2 text-sm ${dizzy === true ? "border-[#F4A3C0] bg-[#FDE7EF] text-[#C2497A] hover:bg-[#FBD9E6] hover:text-[#C2497A]" : "bg-white text-[#5A6185]"}`}><Frown />어지러웠어요</Button>
+        {day === today ? <>
+          <div className={`mt-5 rounded-2xl border p-4 ${done ? "border-[#CFE3D6] bg-[#F1F8F3]" : "border-[#F0D3E0] bg-[#FFF2F7]"}`}>
+            <p className="text-sm font-bold text-[#2F3660]">{done ? "오늘 영양제 기록 완료" : "오늘 먹은 걸 다 체크했나요?"}</p>
+            <p className="mt-1 text-xs leading-5 text-[#8A8FA8]">{done ? "오늘 체크리스트의 ‘영양제 기록’이 완료로 표시됐습니다. 완료한 뒤에도 체크는 고칠 수 있습니다." : "기록 완료를 누르면 오늘 체크리스트의 ‘영양제 기록’이 완료됩니다. 하나도 안 먹은 날도 눌러 주세요."}</p>
+            {todayPrompt === undefined ? <p className="mt-2 text-xs text-[#8A8FA8]">오늘 체크리스트를 불러온 뒤에 누를 수 있습니다.</p> : done
+              ? <Button type="button" variant="ghost" size="sm" disabled={pending !== null} onClick={() => void settle(false)} className="mt-3 text-[#5A6185]"><Undo2 />완료 취소</Button>
+              : <Button type="button" disabled={pending !== null} onClick={() => void settle(true)} className="mt-3 h-11 w-full rounded-xl bg-[#E85D8E] text-white hover:bg-[#D94C7E]"><Check />{pending === "done" ? "처리 중" : "기록 완료"}</Button>}
           </div>
-          <p className="mt-2 text-xs leading-5 text-[#8A8FA8]">답하면 그날 체크리스트의 ‘영양제 기록’이 완료됩니다. 같은 버튼을 다시 누르면 답이 지워집니다.</p>
-        </div>
+          <p className="mt-3 rounded-2xl bg-[#FBF9FC] px-4 py-3 text-xs leading-5 text-[#8A8FA8]">오늘 먹고 나서 어지러웠는지는 내일 이 화면에서 물어봅니다.</p>
+        </> : <div className="mt-5 rounded-2xl bg-[#FBF9FC] p-4">
+          <p className="text-sm font-bold text-[#2F3660]">이날 먹고 나서 어지러웠나요?</p>
+          <DizzyButtons label="이날 먹고 나서 어지러웠는지" dizzy={dizzy} disabled={pending !== null} answer={(value) => void run("dizzy", () => setDizzy(day, value))} />
+          <p className="mt-2 text-xs leading-5 text-[#8A8FA8]">같은 버튼을 다시 누르면 답이 지워집니다.</p>
+        </div>}
       </div>
 
       <div className="grid h-fit gap-6">

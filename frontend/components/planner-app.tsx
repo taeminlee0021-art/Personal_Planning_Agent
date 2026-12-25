@@ -80,6 +80,8 @@ export function PlannerApp() {
   const [ledgerGoal, setLedgerGoal] = useState<LedgerGoal | null>(null)
   const [savingPlan, setSavingPlan] = useState<SavingPlanState | null>(null)
   const [ledgerReviews, setLedgerReviews] = useState<LedgerReview[]>([])
+  // Set when the ledger is opened from the payday "자산 기록" item, so the page jumps to the asset field.
+  const [assetFocus, setAssetFocus] = useState(false)
   const [injections, setInjections] = useState<InjectionState>(noInjections)
   const [supplements, setSupplements] = useState<SupplementState>({ today: "", supplements: [], days: [], summary: [] })
   const [photos, setPhotos] = useState<Photo[]>([])
@@ -500,7 +502,7 @@ export function PlannerApp() {
   }
   const recordInjection = (day: string) => changeInjections(() => api.recordInjection(day), "맞은 날짜를 기록했습니다.")
   const shiftInjection = (weeks: 1 | -1) => changeInjections(() => api.shiftInjection(weeks), weeks > 0 ? "예정일을 1주일 미뤘습니다." : "미루기를 한 번 취소했습니다.")
-  // Every supplement change returns the whole record. Answering the dizziness question also settles that day's prompt.
+  // Every supplement change returns the whole record. Today's prompt is settled only by "기록 완료" on that page.
   async function changeSupplements(action: () => Promise<SupplementState>, done?: string, touchesToday = false) {
     try { setSupplements(await action()); if (touchesToday) void refresh(["todayItems", "weekTodayItems"]); if (done) toast.success(done); return true }
     catch (error) { toast.error(error instanceof Error ? error.message : "영양제 기록을 저장하지 못했습니다."); return false }
@@ -508,7 +510,11 @@ export function PlannerApp() {
   const addSupplement = (name: string) => changeSupplements(() => api.addSupplement(name), "영양제를 목록에 추가했습니다.")
   const removeSupplement = (id: number) => changeSupplements(() => api.deleteSupplement(id), "목록에서 뺐습니다.")
   const toggleSupplement = (id: number, day: string, taken: boolean) => changeSupplements(() => api.setSupplementIntake(id, day, taken))
-  const setDizzy = (day: string, dizzy: boolean | null) => changeSupplements(() => api.setSupplementDay(day, dizzy), dizzy === null ? "답을 지웠습니다." : "컨디션을 기록했습니다.", true)
+  const setDizzy = (day: string, dizzy: boolean | null) => changeSupplements(() => api.setSupplementDay(day, dizzy), dizzy === null ? "답을 지웠습니다." : "컨디션을 기록했습니다.")
+  async function setSupplementDone(completed: boolean) {
+    try { onTodayItemSaved(await api.setSupplementTodayStatus(completed)); toast.success(completed ? "오늘 영양제 기록을 완료했습니다." : "기록 완료를 취소했습니다.") }
+    catch (error) { toast.error(error instanceof Error ? error.message : "상태를 바꾸지 못했습니다.") }
+  }
   const removeInjection = (id: number) => changeInjections(() => api.deleteInjection(id), "기록을 삭제했습니다.")
   async function addPhoto(file: File) {
     try {
@@ -574,6 +580,8 @@ export function PlannerApp() {
 
   const visibleNavigation = navigation.filter((item) => (item.id !== "ledger" || ledgerSettings.active) && (item.id !== "agent" || PLANNER_VISIBLE))
   const ledgerPrompt = todayItems.find((item) => item.source === "RECURRING" && item.recurrence_id === null && item.title === "가계부 쓰기")
+  const assetPrompt = todayItems.find((item) => item.source === "RECURRING" && item.recurrence_id === null && item.title === "자산 기록")
+  const supplementPrompt = todayItems.find((item) => item.source === "RECURRING" && item.recurrence_id === null && item.title === "영양제 기록")
   const dietPrompt = todayItems.find((item) => item.source === "RECURRING" && item.recurrence_id === null && item.title === "식단 기록")
   const currentLabel = navigation.find((item) => item.id === view)?.label
   const nowIso = new Date().toISOString()
@@ -605,13 +613,13 @@ export function PlannerApp() {
         {loading && serverState === "checking" && <div role="status" aria-live="polite" className="mt-5 flex items-center gap-3 rounded-2xl border border-[#F0D3E0] bg-[#FFF2F7] px-4 py-3 text-sm text-[#4A5590]"><LoaderCircle className="size-5 shrink-0 animate-spin" /><div><p className="font-semibold">서버를 준비하는 중입니다</p><p className="mt-0.5 text-[#8A8FA8]">무료 서버가 다시 시작되는 데 최대 1~2분 정도 걸릴 수 있습니다. 이 화면에서 잠시 기다려 주세요.</p></div></div>}
         {loadError && <div role="alert" className="mt-5 flex items-center justify-between gap-3 rounded-2xl border border-[#F7C6D3] bg-[#FFF1F4] px-4 py-3 text-sm text-[#A63A5C]"><span>{loadError}</span><Button variant="ghost" size="sm" onClick={() => void initialize()}><RotateCcw />다시 시도</Button></div>}
         <div key={day} className="pt-6">
-        {view === "today" && <TodayView loading={loading} items={todayItems} plans={todayPlans} schedules={schedules.filter((item) => dateKey(item.start_datetime) === dateKey(new Date()))} weekPlans={weekPlans} tasks={tasks} openAgent={PLANNER_VISIBLE ? () => setView("agent") : undefined} workouts={(workoutWeek?.sessions ?? []).filter((item) => item.session_date === dateKey(new Date()))} toggleWorkout={toggleWorkout} openHealth={openHealth} openGratitude={() => setView("gratitude")} openLedger={() => setView("ledger")} openSupplements={() => setView("supplements")} todayGratitude={gratitudeEntries.filter((entry) => entry.entry_date === dateKey(new Date()))} addGratitude={addGratitude} addItem={addTodayItem} toggleItem={toggleTodayItem} togglePlan={togglePlan} toggleSchedule={toggleSchedule} removeItem={removeTodayItem} reorderItems={reorderTodayItems} />}
+        {view === "today" && <TodayView loading={loading} items={todayItems} plans={todayPlans} schedules={schedules.filter((item) => dateKey(item.start_datetime) === dateKey(new Date()))} weekPlans={weekPlans} tasks={tasks} openAgent={PLANNER_VISIBLE ? () => setView("agent") : undefined} workouts={(workoutWeek?.sessions ?? []).filter((item) => item.session_date === dateKey(new Date()))} toggleWorkout={toggleWorkout} openHealth={openHealth} openGratitude={() => setView("gratitude")} openLedger={() => setView("ledger")} openAssets={() => { setAssetFocus(true); setView("ledger") }} openSupplements={() => setView("supplements")} todayGratitude={gratitudeEntries.filter((entry) => entry.entry_date === dateKey(new Date()))} addGratitude={addGratitude} addItem={addTodayItem} toggleItem={toggleTodayItem} togglePlan={togglePlan} toggleSchedule={toggleSchedule} removeItem={removeTodayItem} reorderItems={reorderTodayItems} />}
         {view === "tasks" && <TasksView loading={loading} tasks={tasks} todayItems={todayItems} onTaskSaved={onTaskSaved} toggleTask={toggleTask} removeTask={removeTask} addTaskToToday={addTaskToToday} />}
         {view === "week" && <WeekView loading={loading} plans={weekPlans} schedules={schedules} recurringTasks={recurringTasks} weekTodayItems={weekTodayItems} workouts={workoutWeek?.sessions ?? []} onScheduleSaved={onScheduleSaved} removeSchedule={removeSchedule} togglePlan={togglePlan} toggleSchedule={toggleSchedule} toggleTodayItem={toggleTodayItem} toggleWorkout={toggleWorkout} />}
         {view === "weight" && <WeightView key={`${bodySettings.height_cm}-${bodySettings.daily_protein_target_g}-${bodySettings.daily_calorie_target_kcal}`} loading={loading} tab={healthTab} onTabChange={setHealthTab} workoutWeek={workoutWeek} workoutSettings={workoutSettings} saveWorkout={saveWorkout} addWorkout={addWorkout} removeWorkout={removeWorkout} planWorkouts={planWorkouts} saveWorkoutSettings={saveWorkoutSettings} settings={bodySettings} records={weightRecords} meals={mealEntries} foods={foodNutrition} review={dietReview} saveWeight={saveWeight} saveHeight={saveHeight} saveTargets={saveTargets} saveMeal={saveMeal} removeMeal={removeMeal} analyzeDiet={analyzeDiet} dietPrompt={dietPrompt} setDietDone={setDietDone} injections={injections} recordInjection={recordInjection} shiftInjection={shiftInjection} removeInjection={removeInjection} />}
         {view === "gratitude" && <GratitudeView loading={loading} entries={gratitudeEntries} addEntry={addGratitude} editEntry={editGratitude} removeEntry={removeGratitude} />}
-        {view === "ledger" && <LedgerView loading={loading} entries={ledgerEntries} todayPrompt={ledgerPrompt} addEntry={addLedger} editEntry={editLedger} removeEntry={removeLedger} setTodayDone={setLedgerDone} assets={assetSnapshots} saveAsset={saveAsset} removeAsset={removeAsset} goal={ledgerGoal} saveGoal={saveLedgerGoal} reviews={ledgerReviews} analyzeCycle={analyzeLedger} savingPlan={savingPlan} saveSavingPlan={saveSavingPlan} startSavingCycle={startSavingCycle} setSavingCheck={setSavingCheck} removeSavingCycle={removeSavingCycle} />}
-        {view === "supplements" && <SupplementView loading={loading} state={supplements} addSupplement={addSupplement} removeSupplement={removeSupplement} toggleIntake={toggleSupplement} setDizzy={setDizzy} />}
+        {view === "ledger" && <LedgerView loading={loading} entries={ledgerEntries} todayPrompt={ledgerPrompt} assetPrompt={assetPrompt} focusAsset={assetFocus} onAssetFocused={() => setAssetFocus(false)} addEntry={addLedger} editEntry={editLedger} removeEntry={removeLedger} setTodayDone={setLedgerDone} assets={assetSnapshots} saveAsset={saveAsset} removeAsset={removeAsset} goal={ledgerGoal} saveGoal={saveLedgerGoal} reviews={ledgerReviews} analyzeCycle={analyzeLedger} savingPlan={savingPlan} saveSavingPlan={saveSavingPlan} startSavingCycle={startSavingCycle} setSavingCheck={setSavingCheck} removeSavingCycle={removeSavingCycle} />}
+        {view === "supplements" && <SupplementView loading={loading} state={supplements} addSupplement={addSupplement} removeSupplement={removeSupplement} toggleIntake={toggleSupplement} setDizzy={setDizzy} todayPrompt={supplementPrompt} setTodayDone={setSupplementDone} />}
         {view === "bucket" && <BucketView loading={loading} items={bucketItems} addItem={addBucket} saveItem={saveBucket} removeItem={removeBucket} />}
         {view === "agent" && <AgentView loading={loading} message={message} setMessage={setMessage} sending={sending} agentError={agentError} latestResponse={latestResponse} actions={actions} deciding={deciding} sendMessage={sendMessage} decide={decide} />}
         {view === "settings" && <><SettingsView loading={loading} recurringTasks={recurringTasks} preferences={preferences} setPreferences={setPreferences} onRecurringSaved={onRecurringSaved} toggleRecurringTask={toggleRecurringTask} removeRecurringTask={removeRecurringTask} savePreferences={savePreferences} /><PhotoSettings photos={photos} addPhoto={addPhoto} updateCaption={updatePhotoCaption} movePhoto={movePhoto} removePhoto={removePhoto} /></>}

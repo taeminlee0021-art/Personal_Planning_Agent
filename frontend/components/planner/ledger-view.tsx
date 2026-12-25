@@ -1,6 +1,6 @@
 "use client"
 
-import { FormEvent, useMemo, useRef, useState } from "react"
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react"
 import { ChartLine, Check, ChevronLeft, ChevronRight, Landmark, LoaderCircle, Pencil, PiggyBank, Plane, Plus, Save, Sparkles, Trash2, Undo2, Wallet, X } from "lucide-react"
 import type { AssetSnapshot, LedgerCategory, LedgerDraft, LedgerEntry, LedgerEntryType, LedgerGoal, LedgerNecessity, LedgerReview, SavingPlanState, TodayItem } from "@/lib/types"
 import { dateKey } from "@/components/planner/helpers"
@@ -29,12 +29,17 @@ const typeMeta: Record<LedgerEntryType, { label: string; short: string; placeLab
 
 const sumOf = (items: LedgerEntry[], type: LedgerEntryType) => items.reduce((sum, entry) => entry.entry_type === type ? sum + entry.amount : sum, 0)
 
-export function LedgerView({ loading, entries, assets, goal, todayPrompt, addEntry, editEntry, removeEntry, setTodayDone, saveAsset, removeAsset, saveGoal, reviews, analyzeCycle, savingPlan, saveSavingPlan, startSavingCycle, setSavingCheck, removeSavingCycle }: {
+export function LedgerView({ loading, entries, assets, goal, todayPrompt, assetPrompt, focusAsset, onAssetFocused, addEntry, editEntry, removeEntry, setTodayDone, saveAsset, removeAsset, saveGoal, reviews, analyzeCycle, savingPlan, saveSavingPlan, startSavingCycle, setSavingCheck, removeSavingCycle }: {
   loading: boolean
   entries: LedgerEntry[]
   assets: AssetSnapshot[]
   goal: LedgerGoal | null
   todayPrompt: TodayItem | undefined
+  // Today's payday "자산 기록" item; it exists only on the 25th and completes when the total is saved.
+  assetPrompt: TodayItem | undefined
+  // True when the page was opened from that item: jump to the asset field once.
+  focusAsset: boolean
+  onAssetFocused: () => void
   addEntry: (value: LedgerDraft) => Promise<void>
   editEntry: (id: number, value: LedgerDraft) => Promise<void>
   removeEntry: (id: number) => Promise<void>
@@ -73,6 +78,17 @@ export function LedgerView({ loading, entries, assets, goal, todayPrompt, addEnt
   const amount = Number(amountDigits || 0)
   const canSave = place.trim().length > 0 && amount > 0 && amount <= MAX_AMOUNT && (entryType !== "EXPENSE" || (necessity !== null && category !== null))
   const done = todayPrompt?.status === "COMPLETED"
+  const assetPending = assetPrompt !== undefined && assetPrompt.status !== "COMPLETED"
+  function goToAsset() {
+    const input = document.getElementById(ASSET_INPUT_ID)
+    input?.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })
+    input?.focus({ preventScroll: true })
+  }
+  useEffect(() => {
+    if (!focusAsset || loading) return
+    goToAsset()
+    onAssetFocused()
+  }, [focusAsset, loading, onAssetFocused])
 
   const start = cycleStart(today, offset)
   const end = cycleEnd(start)
@@ -235,6 +251,11 @@ export function LedgerView({ loading, entries, assets, goal, todayPrompt, addEnt
           {done
             ? <Button type="button" variant="ghost" size="sm" disabled={settling} onClick={() => void settle(false)} className="mt-3 text-[#5A6185]"><Undo2 />완료 취소</Button>
             : <Button type="button" disabled={settling} onClick={() => void settle(true)} className="mt-3 h-11 w-full rounded-xl bg-[#E85D8E] text-white hover:bg-[#D94C7E]"><Check />{settling ? "처리 중" : "작성 완료"}</Button>}
+          {assetPending && <div className="mt-3 rounded-xl border border-[#D7C8F0] bg-white p-3">
+            <p className="text-sm font-semibold text-[#2F3660]">오늘은 월급날이에요</p>
+            <p className="mt-1 text-xs leading-5 text-[#5A6185]">체크리스트의 ‘자산 기록’은 위 버튼이 아니라, 월급날 자산 금액을 저장하면 완료됩니다.</p>
+            <Button type="button" variant="outline" size="sm" onClick={() => { setTab("ledger"); setOffset(0); window.setTimeout(goToAsset, 0) }} className="mt-2 h-9 rounded-full border-[#7A6BC9] text-[#5B4DB0]"><Landmark />자산 적으러 가기</Button>
+          </div>}
         </section>
 
         {/* Kept small here; the review itself opens in a dialog only when asked for. */}
@@ -279,7 +300,7 @@ export function LedgerView({ loading, entries, assets, goal, todayPrompt, addEnt
           {summary.resistedCount > 0 && <div className="mt-2 flex items-center justify-between gap-3 rounded-2xl bg-[#FFF1CC] px-4 py-3"><p className="text-xs font-semibold text-[#8A6A12]">참은 소비 {summary.resistedCount}번</p><p className="whitespace-nowrap text-lg font-bold tabular-nums text-[#2B3561]">{won(summary.resisted)}</p></div>}
           <p className="mt-2 text-xs text-[#8A8FA8]">남은 돈 = 수입 − 지출 − 저축·투자{summary.income > 0 && ` · 수입의 ${savingRate}%를 저축·투자했습니다`}</p>
 
-          <AssetCard key={`${start}:${cycleAsset?.amount ?? "none"}:${cycleAsset?.travel_amount ?? "none"}`} day={start} current={cycleAsset} previous={previousAsset} saveAsset={saveAsset} removeAsset={removeAsset} />
+          <AssetCard key={`${start}:${cycleAsset?.amount ?? "none"}:${cycleAsset?.travel_amount ?? "none"}`} day={start} current={cycleAsset} previous={previousAsset} saveAsset={saveAsset} removeAsset={removeAsset} pendingPrompt={assetPending && start === today} />
 
           <div className="mt-5 border-t border-[#EFE9F4] pt-4">
             <h3 className="text-sm font-bold text-[#2F3660]">지출은 얼마나 꼭 필요했나요</h3>
@@ -326,7 +347,11 @@ function ReviewList({ title, items, tone }: { title: string; items: string[]; to
 }
 
 // One total per payday, with the travel fund next to it. It is keyed by the cycle and the saved amounts so the fields restart from the stored values.
-function AssetCard({ day, current, previous, saveAsset, removeAsset }: {
+const ASSET_INPUT_ID = "ledger-asset-amount"
+
+function AssetCard({ day, current, previous, saveAsset, removeAsset, pendingPrompt }: {
+  // True on payday while today's "자산 기록" item is still open.
+  pendingPrompt: boolean
   day: string
   current: AssetSnapshot | undefined
   previous: AssetSnapshot | undefined
@@ -351,16 +376,17 @@ function AssetCard({ day, current, previous, saveAsset, removeAsset }: {
     try { await saveAsset(day, amount, travel) } finally { setSaving(false) }
   }
 
-  return <form onSubmit={submit} className="mt-4 rounded-2xl border border-dashed border-[#D7C8F0] bg-[#FBF9FC] p-3 sm:p-4">
+  return <form onSubmit={submit} className={`mt-4 rounded-2xl border bg-[#FBF9FC] p-3 sm:p-4 ${pendingPrompt ? "border-[#7A6BC9] ring-2 ring-[#E4DDF7]" : "border-dashed border-[#D7C8F0]"}`}>
     <div className="flex items-center justify-between gap-2">
       <p className="flex items-center gap-1.5 text-sm font-bold text-[#2F3660]"><Landmark className="size-4 text-[#7A6BC9]" />{dayLabel(day, { month: "long", day: "numeric" })} 월급날 자산</p>
       {current && <AlertDialog><AlertDialogTrigger asChild><Button type="button" size="icon" variant="ghost" aria-label="자산 기록 삭제" className="size-7 text-[#C06A84]"><Trash2 className="size-4" /></Button></AlertDialogTrigger><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>이 자산 기록을 삭제할까요?</AlertDialogTitle><AlertDialogDescription>{dayLabel(day, { month: "long", day: "numeric" })} 자산 {won(current.amount)} 기록이 삭제됩니다.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>취소</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => void removeAsset(current.id)}>삭제</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>}
     </div>
     <p className="mt-1 text-xs text-[#8A8FA8]">통장·예적금·투자를 모두 더한 금액을 월급날마다 적어 두면 한 달 사이의 변화가 보입니다.</p>
     <div className="mt-3 flex gap-2">
-      <span className="relative min-w-0 flex-1"><Input aria-label="월급날 자산 금액" inputMode="numeric" autoComplete="off" value={formatDigits(digits)} onChange={(event) => setDigits(cleanDigits(event.target.value))} placeholder="0" className="h-11 bg-white pr-9 text-right text-base tabular-nums" /><span className="pointer-events-none absolute inset-y-0 right-3 grid place-items-center text-sm text-[#8A8FA8]">원</span></span>
+      <span className="relative min-w-0 flex-1"><Input id={ASSET_INPUT_ID} aria-label="월급날 자산 금액" inputMode="numeric" autoComplete="off" value={formatDigits(digits)} onChange={(event) => setDigits(cleanDigits(event.target.value))} placeholder="0" className="h-11 bg-white pr-9 text-right text-base tabular-nums" /><span className="pointer-events-none absolute inset-y-0 right-3 grid place-items-center text-sm text-[#8A8FA8]">원</span></span>
       <Button type="submit" disabled={saving || !changed} className="h-11 shrink-0 bg-[#7A6BC9] text-white hover:bg-[#6A5BB9]"><Save />{saving ? "저장 중" : current ? "수정" : "저장"}</Button>
     </div>
+    {pendingPrompt && <p className="mt-1 text-xs font-semibold text-[#5B4DB0]">금액을 적고 저장하면 오늘 체크리스트의 ‘자산 기록’이 완료됩니다.</p>}
     {amount > MAX_ASSET && <p role="alert" className="mt-1 text-xs text-[#C0456B]">자산은 1조 원 이하로 입력해 주세요.</p>}
     <label className="mt-3 flex items-center gap-2">
       <span className="flex shrink-0 items-center gap-1.5 text-sm font-semibold text-[#2F3660]"><Plane className="size-4 text-[#E08A3C]" />여행 자금</span>

@@ -2575,3 +2575,35 @@ statements that the responsive frontend is absent. Phase 7 has not been started.
   `/api/health` and `/api/ledger/saving-plan` answer 302 to Cloudflare Access.
 - Still not verified: the owner's own tick in the live app, and a real GPT
   ledger review in production.
+
+## 2026-12-25 - Local draft: supplements "기록 완료", next-day dizziness, asset prompt guidance
+
+- Owner report: (1) wants to keep a supplement list and tick what was taken each
+  day; (2) opened "자산 기록" from the Today checklist, pressed complete, and the
+  checklist item did not complete, and the same happened with supplements;
+  (3) dizziness can only be judged the next day, not the same day.
+- Diagnosis (read-only query on production): no asset total had been saved at
+  all, and "작성 완료" settles only "가계부 쓰기"; the supplement item needed a
+  dizziness answer, which the owner cannot give the same day. Neither was a
+  save that failed to sync.
+- Supplements: today's "영양제 기록" is now settled only by a "기록 완료" button
+  on the supplements page (`PUT /api/supplements/today/status`), like the ledger
+  and diet prompts; ticking alone or answering does not complete it. The
+  dizziness answer is refused for today ("다음 날부터") and, without a date,
+  means yesterday. The page asks about yesterday in a banner on top, shows
+  yesterday's ticks next to the question, and keeps the question on past days.
+  The Today checkbox for the item opens the supplements page.
+- Asset prompt: the "자산 기록" item opens the ledger focused on the payday
+  asset field; the field is highlighted with "저장하면 완료됩니다", and the
+  "작성 완료" box says that button does not settle "자산 기록" and offers
+  "자산 적으러 가기".
+- Interpretation (mine, not confirmed): an explicit button rather than
+  completing on the first tick, because supplements taken later in the day
+  would otherwise be ticked after the item already looked done.
+- Verification: 286 backend tests passed (supplement tests rewritten, one
+  added); tsc, ESLint and the Vinext production build passed. In the local
+  preview: the asset item opened the ledger with the field focused, saving a
+  total completed it; "기록 완료" completed the supplement item; the yesterday
+  banner appeared when yesterday was unanswered and went away after answering;
+  no horizontal overflow at 375px.
+- No schema change. Not committed or deployed; waiting for the owner's go-ahead.

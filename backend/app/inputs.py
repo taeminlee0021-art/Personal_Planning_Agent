@@ -89,7 +89,8 @@ class SupplementIntakeInput(Model):
 
 class SupplementDayInput(Model):
     record_date: date | None = None
-    # true/false answers "were you dizzy that day?"; null takes the answer back.
+    # true/false answers "were you dizzy after that day's supplements?"; null takes the
+    # answer back. Without a date it is about yesterday; today cannot be answered yet.
     dizzy: bool | None = Field(strict=True)
 
 

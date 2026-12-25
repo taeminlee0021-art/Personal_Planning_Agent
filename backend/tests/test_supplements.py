@@ -102,8 +102,8 @@ def test_summary_compares_dizzy_days_with_and_without_each_supplement(database):
     assert summary(state, iron) == (1, 1, 3, 1)
     # Days after it was removed from the list keep counting as "not taken".
     service.delete_supplement(iron)
-    later = DatabasePlanningService(database, now=NOW + timedelta(days=1))
-    state = later.set_supplement_day(SupplementDayInput(dizzy=False))
+    later = DatabasePlanningService(database, now=NOW + timedelta(days=2))
+    state = later.set_supplement_day(SupplementDayInput(dizzy=False))  # about the 25th
     assert summary(state, iron) == (1, 1, 4, 1)
 
 
@@ -129,37 +129,63 @@ def test_removing_keeps_history_and_adding_again_restores_it(database):
         service.delete_supplement(typo)
 
 
-def test_daily_prompt_completes_when_the_day_is_answered(database, monkeypatch):
+def test_daily_prompt_is_settled_only_by_the_record_done_button(database, monkeypatch):
     monkeypatch.setattr("app.storage_service.DAILY_SUPPLEMENT_PROMPT", True)
     service = DatabasePlanningService(database, now=NOW)
 
     def today_prompts(target=service):
         return [item["status"] for item in target.list_today_items() if item["title"] == PROMPT]
 
-    def week_prompts():
-        return [(item["item_date"], item["status"]) for item in service.list_week_today_items()
-                if item["title"] == PROMPT]
-
     assert today_prompts() == ["TODO"]
     assert today_prompts() == ["TODO"]  # loading again does not add a second one
     magnesium, = add(service, "마그네슘")
     service.set_supplement_intake(magnesium, SupplementIntakeInput(taken=True))
     assert today_prompts() == ["TODO"]  # ticking alone does not finish the day
-    service.set_supplement_day(SupplementDayInput(dizzy=False))
+    done = service.set_supplement_today_status(True)
+    assert (done["title"], done["status"]) == (PROMPT, "COMPLETED")
     assert today_prompts() == ["COMPLETED"]
-    assert week_prompts()[-2:] == [("2026-12-23", "TODO"), ("2026-12-24", "COMPLETED")]
-    service.set_supplement_day(SupplementDayInput(record_date=date(2026, 12, 23), dizzy=True))
-    assert week_prompts()[-2:] == [("2026-12-23", "COMPLETED"), ("2026-12-24", "COMPLETED")]
+    # Answering about yesterday has nothing to do with today's prompt.
+    service.set_supplement_day(SupplementDayInput(dizzy=True))
     service.set_supplement_day(SupplementDayInput(dizzy=None))
+    assert today_prompts() == ["COMPLETED"]
+    assert service.set_supplement_today_status(False)["status"] == "TODO"
     assert today_prompts() == ["TODO"]
 
-    # A day answered before its prompt exists starts out completed.
+    # The next day starts open again even though yesterday was answered.
     tomorrow = DatabasePlanningService(database, now=NOW + timedelta(days=1))
-    tomorrow.set_supplement_day(SupplementDayInput(dizzy=True))
-    assert today_prompts(tomorrow) == ["COMPLETED"]
+    tomorrow.set_supplement_day(SupplementDayInput(dizzy=False))
+    assert today_prompts(tomorrow) == ["TODO"]
 
 
-def test_supplement_api(tmp_path):
+def test_dizziness_is_answered_from_the_next_day(database):
+    service = DatabasePlanningService(database, now=NOW)
+    magnesium, = add(service, "마그네슘")
+    service.set_supplement_intake(magnesium, SupplementIntakeInput(taken=True))
+    for day in (None, TODAY):
+        with pytest.raises(ConflictError, match="다음 날부터"):
+            service.set_supplement_day(SupplementDayInput(record_date=day, dizzy=True) if day
+                                       else SupplementDayInput(record_date=TODAY, dizzy=False))
+    with pytest.raises(ConflictError, match="미래"):
+        service.set_supplement_day(SupplementDayInput(record_date=TODAY + timedelta(days=1), dizzy=True))
+    assert all(item["dizzy"] is None for item in service.get_supplement_state()["days"])
+
+    # Without a date the answer is about yesterday.
+    state = service.set_supplement_day(SupplementDayInput(dizzy=False))
+    assert {item["record_date"]: item["dizzy"] for item in state["days"]} == {
+        "2026-12-24": None, "2026-12-23": False}
+    # The next day, the 24th can be answered and joins the comparison.
+    tomorrow = DatabasePlanningService(database, now=NOW + timedelta(days=1))
+    state = tomorrow.set_supplement_day(SupplementDayInput(dizzy=True))
+    assert {item["record_date"]: item["dizzy"] for item in state["days"]} == {
+        "2026-12-24": True, "2026-12-23": False}
+    assert summary(state, magnesium) == (1, 1, 1, 0)
+    # An answer can be taken back on any day, including one saved by an older version for today.
+    state = tomorrow.set_supplement_day(SupplementDayInput(record_date=date(2026, 12, 25), dizzy=None))
+    assert len(state["days"]) == 2
+
+
+def test_supplement_api(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.storage_service.DAILY_SUPPLEMENT_PROMPT", True)
     app = create_app(tmp_path / "supplements-api.db", now=NOW)
     with TestClient(app) as client:
         assert client.get("/api/supplements").json()["supplements"] == []
@@ -179,13 +205,25 @@ def test_supplement_api(tmp_path):
         assert ticked.status_code == 200 and ticked.json()["days"][0]["taken_ids"] == [identifier]
 
         assert client.put("/api/supplements/day", json={}).status_code == 422
-        answered = client.put("/api/supplements/day", json={"dizzy": True})
+        same_day = client.put("/api/supplements/day", json={"record_date": "2026-12-24", "dizzy": True})
+        assert same_day.status_code == 409 and "다음 날부터" in same_day.json()["error"]["message"]
+        ticked_before = client.put(f"/api/supplements/{identifier}/intake",
+                                   json={"taken": True, "record_date": "2026-12-23"})
+        assert ticked_before.status_code == 200
+        answered = client.put("/api/supplements/day", json={"dizzy": True})  # about yesterday
         assert answered.status_code == 200, answered.text
-        assert answered.json()["days"][0] == {"record_date": "2026-12-24", "taken_ids": [identifier], "dizzy": True}
+        assert answered.json()["days"] == [
+            {"record_date": "2026-12-24", "taken_ids": [identifier], "dizzy": None},
+            {"record_date": "2026-12-23", "taken_ids": [identifier], "dizzy": True}]
         assert answered.json()["summary"] == [{"supplement_id": identifier, "taken_days": 1, "taken_dizzy_days": 1,
                                                "skipped_days": 0, "skipped_dizzy_days": 0}]
         cleared = client.put("/api/supplements/day", json={"dizzy": None})
-        assert cleared.json()["days"][0]["dizzy"] is None
+        assert cleared.json()["days"][1]["dizzy"] is None
+
+        assert client.put("/api/supplements/today/status", json={}).status_code == 422
+        done = client.put("/api/supplements/today/status", json={"completed": True})
+        assert done.status_code == 200 and (done.json()["title"], done.json()["status"]) == ("영양제 기록", "COMPLETED")
+        assert client.put("/api/supplements/today/status", json={"completed": False}).json()["status"] == "TODO"
 
         removed = client.delete(f"/api/supplements/{identifier}")
         assert removed.status_code == 200 and removed.json()["supplements"][0]["archived_on"] == "2026-12-24"

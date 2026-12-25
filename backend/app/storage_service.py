@@ -325,8 +325,8 @@ class DatabasePlanningService:
         if DAILY_DIET_PROMPT:
             prompt_specs.append((DIET_LOG_PROMPT, False))
         if DAILY_SUPPLEMENT_PROMPT:
-            prompt_specs.append((SUPPLEMENT_PROMPT, bool(repository.list(
-                db.supplement_days, db.supplement_days.c.record_date == item_date))))
+            # Never auto-completed: only "기록 완료" on the supplements page settles it.
+            prompt_specs.append((SUPPLEMENT_PROMPT, False))
         # Shown on the planned day and, if nothing was decided, on later days too.
         # Only "today" gets one so that an overdue plan does not fill past days.
         injection_due = self._injection_schedule(repository)[2]
@@ -1153,9 +1153,13 @@ class DatabasePlanningService:
 
     def set_supplement_day(self, value: SupplementDayInput):
         value = SupplementDayInput.model_validate(value.model_dump())
-        day = self._supplement_day(value.record_date)
         now = self.current_time()
+        # Whether a day's supplements caused dizziness is only known the day after, so the
+        # question is about yesterday unless another past day is named.
+        day = self._supplement_day(value.record_date or now.date() - timedelta(days=1))
         answered = value.dizzy is not None
+        if answered and day >= now.date():
+            raise ConflictError("어지러웠는지는 다음 날부터 답할 수 있습니다.")
         with self.database.transaction(write=True) as repository:
             days = db.supplement_days
             existing = repository.list(days, days.c.record_date == day)
@@ -1166,14 +1170,6 @@ class DatabasePlanningService:
                 repository.update(days, existing[0]["id"], {"dizzy": value.dizzy, "updated_at": now})
             else:
                 repository.insert(days, {"record_date": day, "dizzy": value.dizzy, "updated_at": now})
-            # The day's checklist prompt mirrors whether the question was answered.
-            for prompt in self._protected_prompts(repository, SUPPLEMENT_PROMPT):
-                if prompt["item_date"] == day and (prompt["status"] == "COMPLETED") != answered:
-                    repository.update(db.today_items, prompt["id"], {
-                        "status": "COMPLETED" if answered else "TODO",
-                        "completion_count": 1 if answered else 0,
-                        "updated_at": now,
-                    })
             return self._supplement_state(repository)
 
     def get_ledger_settings(self):
@@ -1455,6 +1451,10 @@ class DatabasePlanningService:
         if self.current_time().date() < ledger_start_date():
             raise ConflictError("가계부는 아직 시작 전입니다.")
         return self._set_today_prompt_status(LEDGER_PROMPT, completed)
+
+    def set_supplement_today_status(self, completed: bool):
+        """The supplements page's explicit "기록 완료" settles today's checklist prompt."""
+        return self._set_today_prompt_status(SUPPLEMENT_PROMPT, completed)
 
     def set_diet_today_status(self, completed: bool):
         """The diet tab's explicit "기록 완료" settles today's meal-log prompt."""

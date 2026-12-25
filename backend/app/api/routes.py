@@ -376,8 +376,14 @@ def add_supplement(value: SupplementInput, service: Service):
 
 @router.put("/supplements/day", response_model=SupplementStateResponse, tags=["Supplements"])
 def set_supplement_day(value: SupplementDayInput, service: Service):
-    """Answer (or clear) whether the day was dizzy; an answer completes that day's prompt."""
+    """Answer (or clear) whether a past day was dizzy; without a date it means yesterday."""
     return service.set_supplement_day(value)
+
+
+@router.put("/supplements/today/status", response_model=TodayItemResponse, tags=["Supplements"])
+def update_supplement_today_status(value: TodayPromptStatusUpdate, service: Service):
+    """Mark today's "영양제 기록" checklist item finished or reopen it."""
+    return service.set_supplement_today_status(value.completed)
 
 
 @router.put("/supplements/{identifier}/intake", response_model=SupplementStateResponse, tags=["Supplements"])
