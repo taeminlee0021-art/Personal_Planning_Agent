@@ -2558,3 +2558,20 @@ statements that the responsive frontend is absent. Phase 7 has not been started.
   it.
 - Not verified: the ALTER on production PostgreSQL (after deploy).
   Not committed or deployed; waiting for the owner's go-ahead.
+
+### Deployment record (2026-12-25, savings plan ticks write to the ledger)
+
+- Owner said "배포하자". Release check: main in sync with origin, secret scan
+  of the diff clean, Worker dry run passed.
+- GitHub main: `55a4924`.
+- Render: manual "Deploy latest commit" of `55a4924`, live about 14:41 KST.
+  `/health` 200; OpenAPI shows `ledger_entry_id` on the savings check; 401
+  without the token.
+- Neon after the deploy (read-only): `saving_plan_checks.ledger_entry_id`
+  exists as integer; 5 ledger rows, 4 plan items, 4 checks, none ticked and none
+  linked, so no earlier tick is missing a ledger row.
+- Cloudflare Worker: the owner ran the deploy; version
+  `167179eb-02c2-4f09-b50b-3c380cc8c638`, `APP_INTERNAL_TOKEN` still set, `/`,
+  `/api/health` and `/api/ledger/saving-plan` answer 302 to Cloudflare Access.
+- Still not verified: the owner's own tick in the live app, and a real GPT
+  ledger review in production.
