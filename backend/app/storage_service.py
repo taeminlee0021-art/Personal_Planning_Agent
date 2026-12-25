@@ -1227,6 +1227,10 @@ class DatabasePlanningService:
         with self.database.transaction(write=True) as repository:
             repository.get(db.ledger_entries, identifier)
             repository.delete(db.ledger_entries, identifier)
+            # A savings tick that wrote this row stays ticked; it just loses the link.
+            checks = db.saving_plan_checks
+            for row in repository.list(checks, checks.c.ledger_entry_id == identifier):
+                repository.update(checks, row["id"], {"ledger_entry_id": None})
 
     @staticmethod
     def _require_started_pay_cycle(cycle_start, today):
@@ -1339,6 +1343,7 @@ class DatabasePlanningService:
                 "id": row["id"], "name": row["name"], "amount": row["amount"],
                 "completed": row["completed"],
                 "completed_on": row["completed_on"].isoformat() if row["completed_on"] else None,
+                "ledger_entry_id": row["ledger_entry_id"],
             })
         return {
             "current_cycle_start": pay_cycle_start(self.current_time().date()).isoformat(),
@@ -1381,7 +1386,7 @@ class DatabasePlanningService:
                 repository.insert(checks, {
                     "cycle_start": value.cycle_start, "name": item["name"], "amount": item["amount"],
                     "position": position, "completed": False, "completed_on": None,
-                    "created_at": now, "updated_at": now})
+                    "ledger_entry_id": None, "created_at": now, "updated_at": now})
             return self._saving_plan_state(repository)
 
     def set_saving_check(self, identifier, completed: bool):
@@ -1389,10 +1394,30 @@ class DatabasePlanningService:
         with self.database.transaction(write=True) as repository:
             row = repository.get(db.saving_plan_checks, identifier)
             if row["completed"] != completed:
+                entry_id = None
+                if completed:
+                    # Ticking an item is the transfer itself, so it is written to the ledger as
+                    # savings. A tick for an earlier cycle lands on that cycle's last day so the
+                    # money is counted in the cycle it belongs to.
+                    cycle_end = next_pay_cycle_start(row["cycle_start"]) - timedelta(days=1)
+                    entry_id = repository.insert(db.ledger_entries, {
+                        "entry_date": min(now.date(), cycle_end), "entry_type": "SAVING",
+                        "place": row["name"], "amount": row["amount"], "necessity": None,
+                        "category": None, "created_at": now, "updated_at": now})["id"]
+                else:
+                    self._delete_saving_entry(repository, row)
                 repository.update(db.saving_plan_checks, identifier, {
                     "completed": completed, "completed_on": now.date() if completed else None,
-                    "updated_at": now})
+                    "ledger_entry_id": entry_id, "updated_at": now})
             return self._saving_plan_state(repository)
+
+    @staticmethod
+    def _delete_saving_entry(repository, check):
+        """Remove the ledger row a tick wrote, unless the owner already deleted it."""
+        entries = db.ledger_entries
+        if check["ledger_entry_id"] is not None:
+            for entry in repository.list(entries, entries.c.id == check["ledger_entry_id"]):
+                repository.delete(entries, entry["id"])
 
     def delete_saving_cycle(self, cycle_start):
         with self.database.transaction(write=True) as repository:
@@ -1401,6 +1426,7 @@ class DatabasePlanningService:
             if not rows:
                 raise NotFoundError("saving plan cycle not found")
             for row in rows:
+                self._delete_saving_entry(repository, row)
                 repository.delete(checks, row["id"])
             return self._saving_plan_state(repository)
 

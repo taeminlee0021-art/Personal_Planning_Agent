@@ -244,6 +244,8 @@ class SavingPlanCheckResponse(Model):
     amount: int
     completed: bool
     completed_on: date | None
+    # The ledger row this tick wrote, while it still exists.
+    ledger_entry_id: int | None
 
 
 class SavingPlanCycleResponse(Model):

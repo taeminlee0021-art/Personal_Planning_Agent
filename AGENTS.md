@@ -2534,3 +2534,27 @@ statements that the responsive frontend is absent. Phase 7 has not been started.
   to Cloudflare Access.
 - Still not verified: a real GPT ledger review in production (first click of
   "GPT로 평가하기" in the live app), and the owner's own check of the new screens.
+
+## 2026-12-25 - Local draft: savings plan ticks write to the ledger
+
+- Owner request: ticking an item in the savings plan should be linked to the
+  ledger automatically.
+- Ticking a check inserts a SAVING ledger row (the item's name and amount) and
+  stores its id in the new `saving_plan_checks.ledger_entry_id`. Unticking, or
+  deleting the cycle's record, deletes that row. Deleting the row in the ledger
+  keeps the tick and clears the link. Startup adds the column to an existing
+  table with `ALTER TABLE saving_plan_checks ADD COLUMN ledger_entry_id INTEGER`.
+- Interpretation (mine, not confirmed): the row is dated the day of the tick,
+  except a late tick for an earlier cycle, which is dated that cycle's last day
+  so the money counts in its own cycle. Items ticked before this change have no
+  ledger row and are not back-filled (the owner may have entered them by hand).
+- UI: the checklist says ticks are written to the ledger and shows
+  "가계부에 기록됨"; the ledger list marks such rows "저축 계획에서 체크"; the
+  ledger entries are reloaded after a tick, an untick or a cycle delete.
+- Verification: 285 backend tests passed (3 new: write and remove, late tick
+  date and cycle delete, the column added to an older table); tsc, ESLint and
+  the Vinext production build passed. In the local preview a tick created the
+  savings row with the badge and the day's savings total, and unticking removed
+  it.
+- Not verified: the ALTER on production PostgreSQL (after deploy).
+  Not committed or deployed; waiting for the owner's go-ahead.

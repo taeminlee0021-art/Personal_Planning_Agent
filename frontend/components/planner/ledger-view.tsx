@@ -101,6 +101,8 @@ export function LedgerView({ loading, entries, assets, goal, todayPrompt, addEnt
     return [...groups.entries()]
   }, [period])
   const review = reviews.find((item) => item.cycle_start === start)
+  // Savings rows written by ticking an item in the savings plan.
+  const planEntryIds = useMemo(() => new Set((savingPlan?.cycles ?? []).flatMap((cycle) => cycle.checks.flatMap((check) => check.ledger_entry_id ?? []))), [savingPlan])
   const cycleText = `${dayLabel(start, { month: "numeric", day: "numeric" })} ~ ${dayLabel(end, { month: "numeric", day: "numeric" })}`
   const expenseCount = period.filter((entry) => entry.entry_type === "EXPENSE").length
   // The review describes the records as they were; say so when they have changed since.
@@ -306,7 +308,7 @@ export function LedgerView({ loading, entries, assets, goal, todayPrompt, addEnt
               const meta = typeMeta[entry.entry_type]
               const level = entry.entry_type === "EXPENSE" && entry.necessity ? necessityMeta[entry.necessity] : null
               return <li key={entry.id} className={`flex items-center gap-2 px-4 py-3 sm:gap-3 sm:px-5 ${editingId === entry.id ? "bg-[#FFF8FB]" : ""}`}>
-                <div className="min-w-0 flex-1"><p className="break-words font-medium text-[#2F3660]">{entry.place}</p><p className="mt-1 flex flex-wrap gap-1">{entry.entry_type === "EXPENSE" && <span className="rounded-full bg-[#F3EFF7] px-2 py-0.5 text-[0.7rem] font-semibold text-[#5A6185]">{entry.category ? categoryMeta[entry.category].label : UNCATEGORIZED}</span>}<span className={`rounded-full px-2 py-0.5 text-[0.7rem] font-semibold ${level ? level.chip : meta.chip}`}>{level ? level.label : meta.label}</span></p></div>
+                <div className="min-w-0 flex-1"><p className="break-words font-medium text-[#2F3660]">{entry.place}</p><p className="mt-1 flex flex-wrap gap-1">{entry.entry_type === "EXPENSE" && <span className="rounded-full bg-[#F3EFF7] px-2 py-0.5 text-[0.7rem] font-semibold text-[#5A6185]">{entry.category ? categoryMeta[entry.category].label : UNCATEGORIZED}</span>}<span className={`rounded-full px-2 py-0.5 text-[0.7rem] font-semibold ${level ? level.chip : meta.chip}`}>{level ? level.label : meta.label}</span>{planEntryIds.has(entry.id) && <span className="rounded-full bg-[#DDF3E4] px-2 py-0.5 text-[0.7rem] font-semibold text-[#2F7A4F]">저축 계획에서 체크</span>}</p></div>
                 <p className={`shrink-0 text-right font-bold tabular-nums ${meta.amount}`}>{meta.sign}{won(entry.amount)}</p>
                 <div className="flex shrink-0 gap-0.5"><Button type="button" size="icon" variant="ghost" aria-label={`${entry.place} 수정`} onClick={() => startEdit(entry)} className="size-8 text-[#5A6185]"><Pencil className="size-4" /></Button><AlertDialog><AlertDialogTrigger asChild><Button type="button" size="icon" variant="ghost" aria-label={`${entry.place} 삭제`} className="size-8 text-[#C06A84]"><Trash2 className="size-4" /></Button></AlertDialogTrigger><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>이 기록을 삭제할까요?</AlertDialogTitle><AlertDialogDescription>{entry.place} · {won(entry.amount)} 기록이 삭제되며 되돌릴 수 없습니다.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>취소</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => void remove(entry.id)}>삭제</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog></div>
               </li>

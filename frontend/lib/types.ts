@@ -341,6 +341,8 @@ export interface SavingPlanCheck {
   amount: number
   completed: boolean
   completed_on: string | null
+  // The savings row this tick wrote to the ledger, while that row still exists.
+  ledger_entry_id: number | null
 }
 
 // One pay cycle's copy of the plan; it keeps the names and amounts from the day it was started.

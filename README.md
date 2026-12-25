@@ -437,7 +437,11 @@ Phase 5 승인 → Phase 6 반응형 웹 → **Phase 7 배포 준비**.
 가계부 화면의 `저축 계획` 탭에는 매달 옮길 곳과 금액(예: 주택청약 20,000원)을 계획으로
 저장합니다. 월급 주기마다 `이 주기 수행 시작`을 누르면 그때의 계획이 체크리스트로 복사되고,
 옮긴 항목을 체크하면 완료일과 진행률이 남습니다. 나중에 계획을 고쳐도 이미 시작한 주기의
-체크리스트는 바뀌지 않습니다. 저축 계획의 체크는 가계부의 `저축·투자` 기록과 별개입니다.
+체크리스트는 바뀌지 않습니다. 항목을 체크하면 가계부에
+`저축·투자` 기록(항목 이름, 금액, 체크한 날짜)이 자동으로 생기고 목록에 `저축 계획에서 체크`
+표시가 붙습니다. 체크를 풀거나 그 주기의 수행 기록을 삭제하면 자동으로 생긴 기록도 함께
+지워집니다. 지난 주기의 항목을 늦게 체크하면 기록 날짜는 그 주기의 마지막 날이 됩니다.
+가계부에서 그 기록을 직접 지우면 체크는 그대로 남습니다.
 
 가계부 화면의 `작성 완료` 아래 `AI 가계부 평가`에서 `평가하기`를 누르면 창이 열리고,
 `GPT로 평가하기`로 지금 보고 있는 월급 주기의 지출을 평가받습니다. 합계와 분류별·필요도별
@@ -477,7 +481,7 @@ Phase 5 승인 → Phase 6 반응형 웹 → **Phase 7 배포 준비**.
 | GET / PUT | /api/ledger/saving-plan | 저축 계획과 시작한 주기 목록 / 계획 전체 저장(`{"items": [{"name", "amount"}]}`) |
 | POST | /api/ledger/saving-plan/cycles | 월급 주기 체크리스트 시작(`{"cycle_start": "2026-12-25"}`) |
 | DELETE | /api/ledger/saving-plan/cycles/{cycle_start} | 그 주기의 수행 기록 삭제 |
-| PUT | /api/ledger/saving-plan/checks/{id} | 항목 완료·취소 (`{"completed": true}`) |
+| PUT | /api/ledger/saving-plan/checks/{id} | 항목 완료·취소 (`{"completed": true}`), 가계부 저축 기록도 함께 생성·삭제 |
 | GET / PUT | /api/ledger/assets | 자산 기록 목록 / 날짜별 저장(`{"snapshot_date", "amount", "travel_amount"}`, 여행 자금은 생략하면 0) |
 | DELETE | /api/ledger/assets/{id} | 자산 기록 삭제 |
 | GET / POST | /api/body/injections | 마운자로 기록·예정일 조회 / 맞은 날짜 기록 |

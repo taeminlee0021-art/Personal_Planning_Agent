@@ -436,7 +436,13 @@ export function PlannerApp() {
     catch (error) { toast.error(error instanceof Error ? error.message : "기록을 수정하지 못했습니다."); throw error }
   }
   async function removeLedger(id: number) {
-    try { await api.deleteLedgerEntry(id); setLedgerEntries((current) => current.filter((item) => item.id !== id)); toast.success("기록을 삭제했습니다.") }
+    try {
+      await api.deleteLedgerEntry(id)
+      setLedgerEntries((current) => current.filter((item) => item.id !== id))
+      // A savings tick that wrote this row stays ticked and only loses its link.
+      setSavingPlan((current) => current && { ...current, cycles: current.cycles.map((cycle) => ({ ...cycle, checks: cycle.checks.map((check) => check.ledger_entry_id === id ? { ...check, ledger_entry_id: null } : check) })) })
+      toast.success("기록을 삭제했습니다.")
+    }
     catch (error) { toast.error(error instanceof Error ? error.message : "삭제하지 못했습니다.") }
   }
   async function setLedgerDone(completed: boolean) {
@@ -462,8 +468,19 @@ export function PlannerApp() {
   }
   const saveSavingPlan = (items: { name: string; amount: number }[]) => changeSavingPlan(() => api.saveSavingPlan(items), "저축 계획을 저장했습니다.")
   const startSavingCycle = (cycleStart: string) => changeSavingPlan(() => api.startSavingCycle(cycleStart), "이번 주기 체크리스트를 만들었습니다.")
-  const setSavingCheck = (id: number, completed: boolean) => changeSavingPlan(() => api.setSavingCheck(id, completed))
-  const removeSavingCycle = (cycleStart: string) => changeSavingPlan(() => api.deleteSavingCycle(cycleStart), "수행 기록을 삭제했습니다.")
+  // Ticking writes a savings row to the ledger and unticking removes it, so the ledger is read again.
+  const reloadLedgerEntries = () => api.ledgerEntries().then(setLedgerEntries).catch(() => undefined)
+  async function setSavingCheck(id: number, completed: boolean) {
+    const linked = savingPlan?.cycles.some((cycle) => cycle.checks.some((check) => check.id === id && check.ledger_entry_id !== null))
+    const saved = await changeSavingPlan(() => api.setSavingCheck(id, completed), completed ? "가계부에 저축으로 기록했습니다." : linked ? "가계부의 저축 기록도 지웠습니다." : undefined)
+    if (saved) await reloadLedgerEntries()
+    return saved
+  }
+  async function removeSavingCycle(cycleStart: string) {
+    const saved = await changeSavingPlan(() => api.deleteSavingCycle(cycleStart), "수행 기록을 삭제했습니다.")
+    if (saved) await reloadLedgerEntries()
+    return saved
+  }
   async function saveAsset(day: string, amount: number, travelAmount: number) {
     try {
       const saved = await api.saveAssetSnapshot(day, amount, travelAmount)

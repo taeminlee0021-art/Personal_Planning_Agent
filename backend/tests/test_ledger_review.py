@@ -62,7 +62,8 @@ def test_payload_carries_precomputed_totals_and_the_previous_cycle(database):
     payload = service.ledger_review_payload(CYCLE)
     assert (payload["cycle_start"], payload["cycle_end"], payload["today"]) == ("2026-12-25", "2027-01-24", "2026-12-28")
     assert (payload["cycle_in_progress"], payload["days_elapsed"], payload["days_total"]) == (True, 4, 31)
-    assert payload["totals"] == {"income": 3_800_000, "expense": 48_500, "saving": 0, "resisted": 129_000}
+    # The ticked savings item was written to the ledger as savings.
+    assert payload["totals"] == {"income": 3_800_000, "expense": 48_500, "saving": 20_000, "resisted": 129_000}
     assert payload["by_necessity"] == {"꼭 필요": 9_000, "줄일 수 있음": 14_000, "안 써도 됐음": 25_500}
     assert payload["by_category"] == [
         {"category": "식대", "total": 32_000, "count": 2, "꼭 필요": 9_000, "줄일 수 있음": 0, "안 써도 됐음": 23_000},

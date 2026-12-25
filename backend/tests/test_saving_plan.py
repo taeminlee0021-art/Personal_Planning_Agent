@@ -159,6 +159,84 @@ def test_checks_can_be_undone_and_a_cycle_deleted(database):
     assert len(service.start_saving_cycle(SavingPlanCycleInput(cycle_start=DECEMBER_CYCLE))["cycles"]) == 1
 
 
+def test_ticking_writes_savings_to_the_ledger_and_unticking_removes_them(database):
+    service = DatabasePlanningService(database, now=NOW)
+    service.save_saving_plan(plan(("주택청약", 20_000), ("MMF 통장", 1_200_000)))
+    first, second = service.start_saving_cycle(
+        SavingPlanCycleInput(cycle_start=DECEMBER_CYCLE))["cycles"][0]["checks"]
+    assert first["ledger_entry_id"] is None and service.list_ledger_entries() == []
+
+    ticked = service.set_saving_check(first["id"], True)["cycles"][0]["checks"][0]
+    [entry] = service.list_ledger_entries()
+    assert ticked["ledger_entry_id"] == entry["id"]
+    assert (entry["entry_date"], entry["entry_type"], entry["place"], entry["amount"]) == (
+        "2026-12-26", "SAVING", "주택청약", 20_000)
+    assert (entry["necessity"], entry["category"]) == (None, None)
+    # Ticking again does not write a second row.
+    service.set_saving_check(first["id"], True)
+    assert len(service.list_ledger_entries()) == 1
+    # The review counts it as savings for the cycle.
+    service.save_ledger_entry(LedgerEntryInput(
+        entry_date=date(2026, 12, 26), entry_type="EXPENSE", place="점심", amount=9_000, necessity="ESSENTIAL"))
+    assert service.ledger_review_payload(DECEMBER_CYCLE)["totals"]["saving"] == 20_000
+
+    # Unticking removes only the row that tick wrote.
+    manual = service.save_ledger_entry(LedgerEntryInput(
+        entry_date=date(2026, 12, 26), entry_type="SAVING", place="주택청약", amount=20_000))
+    undone = service.set_saving_check(first["id"], False)["cycles"][0]["checks"][0]
+    assert undone["ledger_entry_id"] is None
+    assert [item["id"] for item in service.list_ledger_entries() if item["entry_type"] == "SAVING"] == [manual["id"]]
+
+    # Deleting the ledger row by hand keeps the tick and drops the link; unticking is then harmless.
+    linked = service.set_saving_check(second["id"], True)["cycles"][0]["checks"][1]["ledger_entry_id"]
+    service.delete_ledger_entry(linked)
+    kept = service.get_saving_plan()["cycles"][0]["checks"][1]
+    assert (kept["completed"], kept["ledger_entry_id"]) == (True, None)
+    service.set_saving_check(second["id"], False)
+    assert [item["id"] for item in service.list_ledger_entries() if item["entry_type"] == "SAVING"] == [manual["id"]]
+
+
+def test_a_late_tick_is_dated_inside_its_own_cycle_and_deleting_a_cycle_removes_its_rows(database):
+    service = DatabasePlanningService(database, now=NOW)
+    service.save_saving_plan(plan(("주택청약", 20_000), ("MMF 통장", 1_200_000)))
+    first, second = service.start_saving_cycle(
+        SavingPlanCycleInput(cycle_start=DECEMBER_CYCLE))["cycles"][0]["checks"]
+    service.set_saving_check(first["id"], True)
+    february = DatabasePlanningService(database, now=datetime(2027, 2, 3, 9, 0, tzinfo=KST))
+    late = february.set_saving_check(second["id"], True)["cycles"][0]["checks"][1]
+    assert late["completed_on"] == "2027-02-03"
+    dates = {item["place"]: item["entry_date"] for item in february.list_ledger_entries()}
+    assert dates == {"주택청약": "2026-12-26", "MMF 통장": "2027-01-24"}
+
+    other = february.save_ledger_entry(LedgerEntryInput(
+        entry_date=date(2027, 1, 10), entry_type="SAVING", place="적금", amount=100_000))
+    february.delete_saving_cycle(DECEMBER_CYCLE)
+    assert [item["id"] for item in february.list_ledger_entries()] == [other["id"]]
+
+
+def test_older_checks_table_gains_the_ledger_link_and_keeps_rows(tmp_path):
+    import sqlite3
+    path = tmp_path / "old-checks.db"
+    first = db.Database(path)
+    service = DatabasePlanningService(first, now=NOW)
+    service.save_saving_plan(plan(("주택청약", 20_000)))
+    check = service.start_saving_cycle(SavingPlanCycleInput(cycle_start=DECEMBER_CYCLE))["cycles"][0]["checks"][0]
+    first.close()
+    connection = sqlite3.connect(path)
+    connection.execute("ALTER TABLE saving_plan_checks DROP COLUMN ledger_entry_id")
+    connection.commit()
+    connection.close()
+
+    reopened = db.Database(path)
+    try:
+        service = DatabasePlanningService(reopened, now=NOW)
+        kept = service.get_saving_plan()["cycles"][0]["checks"][0]
+        assert (kept["id"], kept["name"], kept["ledger_entry_id"]) == (check["id"], "주택청약", None)
+        assert service.set_saving_check(check["id"], True)["cycles"][0]["checks"][0]["ledger_entry_id"] is not None
+    finally:
+        reopened.close()
+
+
 def test_saving_plan_and_category_api(tmp_path):
     app = create_app(tmp_path / "saving-plan-api.db", now=NOW)
     with TestClient(app) as client:

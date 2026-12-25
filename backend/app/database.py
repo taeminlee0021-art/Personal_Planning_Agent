@@ -378,6 +378,8 @@ saving_plan_checks = Table(
     Column("amount", BigInteger, nullable=False),
     Column("position", Integer, nullable=False),
     Column("completed", Boolean, nullable=False),
+    # The SAVING ledger row written when this item was ticked; ids are never reused.
+    Column("ledger_entry_id", Integer),
     Column("completed_on", Date),
     Column("created_at", UTCDateTime(), nullable=False),
     Column("updated_at", UTCDateTime(), nullable=False),
@@ -567,6 +569,15 @@ class Database:
                         "ALTER TABLE ledger_entries ADD COLUMN category VARCHAR(16)"
                     )
         self._migrate_ledger_entry_types()
+        if "saving_plan_checks" in inspect(self.engine).get_table_names():
+            check_columns = {
+                column["name"] for column in inspect(self.engine).get_columns("saving_plan_checks")
+            }
+            if "ledger_entry_id" not in check_columns:
+                with self.engine.begin() as connection:
+                    connection.exec_driver_sql(
+                        "ALTER TABLE saving_plan_checks ADD COLUMN ledger_entry_id INTEGER"
+                    )
         if "asset_snapshots" in inspect(self.engine).get_table_names():
             asset_columns = {
                 column["name"] for column in inspect(self.engine).get_columns("asset_snapshots")
