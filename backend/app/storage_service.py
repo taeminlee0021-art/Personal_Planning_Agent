@@ -4,9 +4,10 @@ from calendar import monthrange
 from datetime import date, datetime, time, timedelta
 
 from app import database as db
-from app.errors import ConflictError
-from app.inputs import BodySettingsInput, ManualPlanInput, MealEntryInput, RecurringTaskInput, ScheduleInput, TodayItemInput, WeightRecordInput, WorkoutSessionInput, WorkoutSettingsInput, GratitudeEntryInput, BucketItemInput, SupplementInput, SupplementIntakeInput, SupplementDayInput, LedgerEntryInput, LedgerGoalInput, AssetSnapshotInput, InjectionRecordInput, InjectionShiftInput, PhotoInput, PhotoCaptionInput
+from app.errors import ConflictError, NotFoundError
+from app.inputs import BodySettingsInput, ManualPlanInput, MealEntryInput, RecurringTaskInput, ScheduleInput, TodayItemInput, WeightRecordInput, WorkoutSessionInput, WorkoutSettingsInput, GratitudeEntryInput, BucketItemInput, SavingPlanInput, SavingPlanCycleInput, SupplementInput, SupplementIntakeInput, SupplementDayInput, LedgerEntryInput, LedgerGoalInput, AssetSnapshotInput, InjectionRecordInput, InjectionShiftInput, PhotoInput, PhotoCaptionInput
 from app.diet import DietAnalysis
+from app.ledger_review import CATEGORY_LABELS, NECESSITY_LABELS, LedgerAnalysis
 from app.workout import MUSCLE_GROUP_LABELS, WorkoutPlan
 from app.models import Proposal, Task
 from app.planning import KST, PlanBlock, Preferences, TimeRange, aware, daily_minutes, validate_plan
@@ -31,6 +32,24 @@ def ledger_start_date():
         return date.fromisoformat(raw) if raw else DEFAULT_LEDGER_START_DATE
     except ValueError:
         return DEFAULT_LEDGER_START_DATE
+
+
+def pay_cycle_start(day):
+    """The payday that opened the pay cycle containing ``day``."""
+    if day.day >= LEDGER_PAY_DAY:
+        return day.replace(day=LEDGER_PAY_DAY)
+    previous_month_end = day.replace(day=1) - timedelta(days=1)
+    return previous_month_end.replace(day=LEDGER_PAY_DAY)
+
+
+def next_pay_cycle_start(start):
+    """The payday after ``start``, which must itself be a payday."""
+    return (start + timedelta(days=31)).replace(day=LEDGER_PAY_DAY)
+
+
+# Enough for a month of careful logging; the totals always cover every entry.
+MAX_REVIEW_EXPENSES = 300
+MAX_REVIEW_RESISTED = 50
 
 
 def ledger_goal_period(today):
@@ -1196,6 +1215,7 @@ class DatabasePlanningService:
                 "place": value.place,
                 "amount": value.amount,
                 "necessity": value.necessity,
+                "category": value.category,
                 "created_at": existing["created_at"] if existing else now,
                 "updated_at": now,
             }
@@ -1207,6 +1227,182 @@ class DatabasePlanningService:
         with self.database.transaction(write=True) as repository:
             repository.get(db.ledger_entries, identifier)
             repository.delete(db.ledger_entries, identifier)
+
+    @staticmethod
+    def _require_started_pay_cycle(cycle_start, today):
+        if cycle_start.day != LEDGER_PAY_DAY:
+            raise ConflictError(f"월급 주기는 매월 {LEDGER_PAY_DAY}일에 시작합니다.")
+        if cycle_start > pay_cycle_start(today):
+            raise ConflictError("아직 시작하지 않은 월급 주기입니다.")
+
+    @staticmethod
+    def _cycle_stats(entries):
+        """Deterministic sums for one cycle; the model is told not to recompute them."""
+        totals = {"income": 0, "expense": 0, "saving": 0, "resisted": 0}
+        by_necessity = {label: 0 for label in NECESSITY_LABELS.values()}
+        categories = {}
+        for row in entries:
+            totals[row["entry_type"].lower()] += row["amount"]
+            if row["entry_type"] != "EXPENSE":
+                continue
+            level = NECESSITY_LABELS[row["necessity"]]
+            by_necessity[level] += row["amount"]
+            category = categories.setdefault(row["category"], {
+                "category": CATEGORY_LABELS[row["category"]], "total": 0, "count": 0,
+                **{label: 0 for label in NECESSITY_LABELS.values()}})
+            category["total"] += row["amount"]
+            category["count"] += 1
+            category[level] += row["amount"]
+        return {"totals": totals, "by_necessity": by_necessity,
+                "by_category": sorted(categories.values(), key=lambda item: -item["total"])}
+
+    def ledger_review_payload(self, cycle_start):
+        today = self.current_time().date()
+        self._require_started_pay_cycle(cycle_start, today)
+        cycle_end = next_pay_cycle_start(cycle_start) - timedelta(days=1)
+        previous_start = pay_cycle_start(cycle_start - timedelta(days=1))
+        with self.database.transaction() as repository:
+            rows = sorted(repository.list(
+                db.ledger_entries, db.ledger_entries.c.entry_date >= previous_start,
+                db.ledger_entries.c.entry_date <= cycle_end,
+            ), key=lambda item: (item["entry_date"], item["id"]))
+            entries = [row for row in rows if row["entry_date"] >= cycle_start]
+            previous = [row for row in rows if row["entry_date"] < cycle_start]
+            expenses = [row for row in entries if row["entry_type"] == "EXPENSE"]
+            if not expenses:
+                raise ConflictError("이 월급 주기에 기록된 지출이 없습니다.")
+            resisted = [row for row in entries if row["entry_type"] == "RESISTED"]
+            checks = sorted(repository.list(
+                db.saving_plan_checks, db.saving_plan_checks.c.cycle_start == cycle_start,
+            ), key=lambda item: item["position"])
+            in_progress = cycle_end >= today
+            return {
+                "cycle_start": cycle_start.isoformat(), "cycle_end": cycle_end.isoformat(),
+                "today": today.isoformat(), "cycle_in_progress": in_progress,
+                "days_elapsed": (min(today, cycle_end) - cycle_start).days + 1,
+                "days_total": (cycle_end - cycle_start).days + 1,
+                **self._cycle_stats(entries),
+                "previous_cycle": {"cycle_start": previous_start.isoformat(),
+                                   **self._cycle_stats(previous)} if previous else None,
+                # The largest ones are kept when a cycle has more than the cap.
+                "expenses_truncated": len(expenses) > MAX_REVIEW_EXPENSES,
+                "expenses": [{
+                    "date": row["entry_date"].isoformat(), "place": row["place"], "amount": row["amount"],
+                    "category": CATEGORY_LABELS[row["category"]],
+                    "necessity": NECESSITY_LABELS[row["necessity"]],
+                } for row in sorted(
+                    sorted(expenses, key=lambda item: -item["amount"])[:MAX_REVIEW_EXPENSES],
+                    key=lambda item: (item["entry_date"], item["id"]))],
+                "resisted": [{"date": row["entry_date"].isoformat(), "item": row["place"],
+                              "amount": row["amount"]} for row in resisted[-MAX_REVIEW_RESISTED:]],
+                "saving_plan": {
+                    "planned_total": sum(row["amount"] for row in checks),
+                    "completed_total": sum(row["amount"] for row in checks if row["completed"]),
+                    "items": [{"name": row["name"], "amount": row["amount"],
+                               "completed": row["completed"]} for row in checks],
+                } if checks else None,
+            }
+
+    def list_ledger_reviews(self):
+        with self.database.transaction() as repository:
+            return [json_row(row) for row in sorted(
+                repository.list(db.ledger_reviews), key=lambda item: item["cycle_start"], reverse=True)]
+
+    def save_ledger_analysis(self, cycle_start, analysis: LedgerAnalysis):
+        analysis = LedgerAnalysis.model_validate(analysis)
+        now = self.current_time()
+        self._require_started_pay_cycle(cycle_start, now.date())
+        cycle_end = next_pay_cycle_start(cycle_start) - timedelta(days=1)
+        with self.database.transaction(write=True) as repository:
+            expenses = repository.list(
+                db.ledger_entries, db.ledger_entries.c.entry_type == "EXPENSE",
+                db.ledger_entries.c.entry_date >= cycle_start,
+                db.ledger_entries.c.entry_date <= cycle_end)
+            reviews = db.ledger_reviews
+            existing = repository.list(reviews, reviews.c.cycle_start == cycle_start)
+            values = {
+                "cycle_start": cycle_start, "summary": analysis.summary,
+                "biggest_issue": analysis.biggest_issue, "good_points": analysis.good_points,
+                "cut_candidates": analysis.cut_candidates, "next_actions": analysis.next_actions,
+                "expense_total": sum(row["amount"] for row in expenses),
+                "expense_count": len(expenses),
+                "created_at": existing[0]["created_at"] if existing else now, "updated_at": now,
+            }
+            row = (repository.update(reviews, existing[0]["id"], values) if existing
+                   else repository.insert(reviews, values))
+            return json_row(row)
+
+    def _saving_plan_state(self, repository):
+        cycles = {}
+        for row in sorted(repository.list(db.saving_plan_checks), key=lambda item: item["position"]):
+            cycles.setdefault(row["cycle_start"], []).append({
+                "id": row["id"], "name": row["name"], "amount": row["amount"],
+                "completed": row["completed"],
+                "completed_on": row["completed_on"].isoformat() if row["completed_on"] else None,
+            })
+        return {
+            "current_cycle_start": pay_cycle_start(self.current_time().date()).isoformat(),
+            "items": [{"id": row["id"], "name": row["name"], "amount": row["amount"]}
+                      for row in sorted(repository.list(db.saving_plan_items),
+                                        key=lambda item: item["position"])],
+            "cycles": [{"cycle_start": day.isoformat(), "checks": cycles[day]}
+                       for day in sorted(cycles, reverse=True)],
+        }
+
+    def get_saving_plan(self):
+        with self.database.transaction() as repository:
+            return self._saving_plan_state(repository)
+
+    def save_saving_plan(self, value: SavingPlanInput):
+        value = SavingPlanInput.model_validate(value.model_dump())
+        now = self.current_time()
+        with self.database.transaction(write=True) as repository:
+            # The plan is small and edited as a whole, so it is simply rewritten.
+            for row in repository.list(db.saving_plan_items):
+                repository.delete(db.saving_plan_items, row["id"])
+            for position, item in enumerate(value.items):
+                repository.insert(db.saving_plan_items, {
+                    "name": item.name, "amount": item.amount, "position": position,
+                    "created_at": now, "updated_at": now})
+            return self._saving_plan_state(repository)
+
+    def start_saving_cycle(self, value: SavingPlanCycleInput):
+        value = SavingPlanCycleInput.model_validate(value.model_dump())
+        now = self.current_time()
+        self._require_started_pay_cycle(value.cycle_start, now.date())
+        with self.database.transaction(write=True) as repository:
+            checks = db.saving_plan_checks
+            if repository.list(checks, checks.c.cycle_start == value.cycle_start):
+                raise ConflictError("이 월급 주기는 이미 시작했습니다.")
+            items = sorted(repository.list(db.saving_plan_items), key=lambda item: item["position"])
+            if not items:
+                raise ConflictError("저축 계획을 먼저 만들어 주세요.")
+            for position, item in enumerate(items):
+                repository.insert(checks, {
+                    "cycle_start": value.cycle_start, "name": item["name"], "amount": item["amount"],
+                    "position": position, "completed": False, "completed_on": None,
+                    "created_at": now, "updated_at": now})
+            return self._saving_plan_state(repository)
+
+    def set_saving_check(self, identifier, completed: bool):
+        now = self.current_time()
+        with self.database.transaction(write=True) as repository:
+            row = repository.get(db.saving_plan_checks, identifier)
+            if row["completed"] != completed:
+                repository.update(db.saving_plan_checks, identifier, {
+                    "completed": completed, "completed_on": now.date() if completed else None,
+                    "updated_at": now})
+            return self._saving_plan_state(repository)
+
+    def delete_saving_cycle(self, cycle_start):
+        with self.database.transaction(write=True) as repository:
+            checks = db.saving_plan_checks
+            rows = repository.list(checks, checks.c.cycle_start == cycle_start)
+            if not rows:
+                raise NotFoundError("saving plan cycle not found")
+            for row in rows:
+                repository.delete(checks, row["id"])
+            return self._saving_plan_state(repository)
 
     def _set_today_prompt_status(self, title, completed: bool):
         """Settle or reopen one of today's protected prompts from its own page."""

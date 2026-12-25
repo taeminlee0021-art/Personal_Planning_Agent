@@ -4,7 +4,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "re
 import { CalendarDays, HeartHandshake, ListTodo, LoaderCircle, MessageCircleMore, Pill, RotateCcw, Scale, Settings2, Sparkles, Star, SunMedium, Wallet } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/lib/api"
-import type { ActionSelection, AgentResponse, BodySettings, DietReview, FixedSchedule, FoodNutrition, MealDraft, MealEntry, PendingAction, Photo, Plan, Preferences, RecurringTask, Task, TodayItem, WeightRecord, WorkoutSession, WorkoutSessionDraft, WorkoutSettings, WorkoutWeek, GratitudeDraft, GratitudeEntry, BucketDraft, BucketItem, LedgerDraft, LedgerEntry, LedgerSettings, LedgerGoal, AssetSnapshot, InjectionState, SupplementState } from "@/lib/types"
+import type { ActionSelection, AgentResponse, BodySettings, DietReview, FixedSchedule, FoodNutrition, MealDraft, MealEntry, PendingAction, Photo, Plan, Preferences, RecurringTask, Task, TodayItem, WeightRecord, WorkoutSession, WorkoutSessionDraft, WorkoutSettings, WorkoutWeek, GratitudeDraft, GratitudeEntry, BucketDraft, BucketItem, LedgerDraft, LedgerEntry, LedgerSettings, LedgerGoal, AssetSnapshot, InjectionState, LedgerReview, SavingPlanState, SupplementState } from "@/lib/types"
 import { dateKey, defaultPreferences, emptyTask, formatDate, weekDays, type View } from "@/components/planner/helpers"
 import { TodayView } from "@/components/planner/today-view"
 import { TasksView } from "@/components/planner/tasks-view"
@@ -78,6 +78,8 @@ export function PlannerApp() {
   const [assetSnapshots, setAssetSnapshots] = useState<AssetSnapshot[]>([])
   // Null until loaded, and it stays null on a backend without the piggy-bank API.
   const [ledgerGoal, setLedgerGoal] = useState<LedgerGoal | null>(null)
+  const [savingPlan, setSavingPlan] = useState<SavingPlanState | null>(null)
+  const [ledgerReviews, setLedgerReviews] = useState<LedgerReview[]>([])
   const [injections, setInjections] = useState<InjectionState>(noInjections)
   const [supplements, setSupplements] = useState<SupplementState>({ today: "", supplements: [], days: [], summary: [] })
   const [photos, setPhotos] = useState<Photo[]>([])
@@ -115,6 +117,8 @@ export function PlannerApp() {
         parts.includes("ledger") && Promise.all([api.ledgerSettings().then(setLedgerSettings), api.ledgerEntries().then(setLedgerEntries)]).catch(() => undefined),
         parts.includes("ledger") && api.assetSnapshots().then(setAssetSnapshots).catch(() => undefined),
         parts.includes("ledger") && api.ledgerGoal().then(setLedgerGoal).catch(() => undefined),
+        parts.includes("ledger") && api.savingPlan().then(setSavingPlan).catch(() => undefined),
+        parts.includes("ledger") && api.ledgerReviews().then(setLedgerReviews).catch(() => undefined),
         parts.includes("injections") && api.injectionState().then(setInjections).catch(() => undefined),
         parts.includes("supplements") && api.supplementState().then(setSupplements).catch(() => undefined),
         parts.includes("photos") && api.photos().then(setPhotos),
@@ -444,6 +448,22 @@ export function PlannerApp() {
     catch (error) { toast.error(error instanceof Error ? error.message : "목표를 저장하지 못했습니다."); throw error }
   }
   // Saving or removing a payday total also settles that day's "자산 기록" prompt on the backend.
+  async function analyzeLedger(cycleStart: string) {
+    try {
+      const saved = await api.analyzeLedger(cycleStart)
+      setLedgerReviews((current) => [saved, ...current.filter((item) => item.cycle_start !== saved.cycle_start)])
+      toast.success("가계부 평가를 완료했습니다.")
+    } catch (error) { toast.error(error instanceof Error ? error.message : "가계부를 평가하지 못했습니다.") }
+  }
+  // Every savings-plan change returns the whole plan with its cycles.
+  async function changeSavingPlan(action: () => Promise<SavingPlanState>, done?: string) {
+    try { setSavingPlan(await action()); if (done) toast.success(done); return true }
+    catch (error) { toast.error(error instanceof Error ? error.message : "저축 계획을 저장하지 못했습니다."); return false }
+  }
+  const saveSavingPlan = (items: { name: string; amount: number }[]) => changeSavingPlan(() => api.saveSavingPlan(items), "저축 계획을 저장했습니다.")
+  const startSavingCycle = (cycleStart: string) => changeSavingPlan(() => api.startSavingCycle(cycleStart), "이번 주기 체크리스트를 만들었습니다.")
+  const setSavingCheck = (id: number, completed: boolean) => changeSavingPlan(() => api.setSavingCheck(id, completed))
+  const removeSavingCycle = (cycleStart: string) => changeSavingPlan(() => api.deleteSavingCycle(cycleStart), "수행 기록을 삭제했습니다.")
   async function saveAsset(day: string, amount: number, travelAmount: number) {
     try {
       const saved = await api.saveAssetSnapshot(day, amount, travelAmount)
@@ -573,7 +593,7 @@ export function PlannerApp() {
         {view === "week" && <WeekView loading={loading} plans={weekPlans} schedules={schedules} recurringTasks={recurringTasks} weekTodayItems={weekTodayItems} workouts={workoutWeek?.sessions ?? []} onScheduleSaved={onScheduleSaved} removeSchedule={removeSchedule} togglePlan={togglePlan} toggleSchedule={toggleSchedule} toggleTodayItem={toggleTodayItem} toggleWorkout={toggleWorkout} />}
         {view === "weight" && <WeightView key={`${bodySettings.height_cm}-${bodySettings.daily_protein_target_g}-${bodySettings.daily_calorie_target_kcal}`} loading={loading} tab={healthTab} onTabChange={setHealthTab} workoutWeek={workoutWeek} workoutSettings={workoutSettings} saveWorkout={saveWorkout} addWorkout={addWorkout} removeWorkout={removeWorkout} planWorkouts={planWorkouts} saveWorkoutSettings={saveWorkoutSettings} settings={bodySettings} records={weightRecords} meals={mealEntries} foods={foodNutrition} review={dietReview} saveWeight={saveWeight} saveHeight={saveHeight} saveTargets={saveTargets} saveMeal={saveMeal} removeMeal={removeMeal} analyzeDiet={analyzeDiet} dietPrompt={dietPrompt} setDietDone={setDietDone} injections={injections} recordInjection={recordInjection} shiftInjection={shiftInjection} removeInjection={removeInjection} />}
         {view === "gratitude" && <GratitudeView loading={loading} entries={gratitudeEntries} addEntry={addGratitude} editEntry={editGratitude} removeEntry={removeGratitude} />}
-        {view === "ledger" && <LedgerView loading={loading} entries={ledgerEntries} todayPrompt={ledgerPrompt} addEntry={addLedger} editEntry={editLedger} removeEntry={removeLedger} setTodayDone={setLedgerDone} assets={assetSnapshots} saveAsset={saveAsset} removeAsset={removeAsset} goal={ledgerGoal} saveGoal={saveLedgerGoal} />}
+        {view === "ledger" && <LedgerView loading={loading} entries={ledgerEntries} todayPrompt={ledgerPrompt} addEntry={addLedger} editEntry={editLedger} removeEntry={removeLedger} setTodayDone={setLedgerDone} assets={assetSnapshots} saveAsset={saveAsset} removeAsset={removeAsset} goal={ledgerGoal} saveGoal={saveLedgerGoal} reviews={ledgerReviews} analyzeCycle={analyzeLedger} savingPlan={savingPlan} saveSavingPlan={saveSavingPlan} startSavingCycle={startSavingCycle} setSavingCheck={setSavingCheck} removeSavingCycle={removeSavingCycle} />}
         {view === "supplements" && <SupplementView loading={loading} state={supplements} addSupplement={addSupplement} removeSupplement={removeSupplement} toggleIntake={toggleSupplement} setDizzy={setDizzy} />}
         {view === "bucket" && <BucketView loading={loading} items={bucketItems} addItem={addBucket} saveItem={saveBucket} removeItem={removeBucket} />}
         {view === "agent" && <AgentView loading={loading} message={message} setMessage={setMessage} sending={sending} agentError={agentError} latestResponse={latestResponse} actions={actions} deciding={deciding} sendMessage={sendMessage} decide={decide} />}

@@ -309,6 +309,11 @@ ledger_entries = Table(
     Column("amount", Integer, nullable=False),
     # How necessary an expense was; always NULL for income and savings.
     Column("necessity", String(12)),
+    # What an expense was for (FOOD, TRANSPORT, ...); NULL for other types and for
+    # expenses recorded before categories existed. The allowed values are checked
+    # by the input model, not by the database, so the list can grow without a
+    # constraint migration.
+    Column("category", String(16)),
     Column("created_at", UTCDateTime(), nullable=False),
     Column("updated_at", UTCDateTime(), nullable=False),
     # SAVING is money set aside (savings or investments): neither spent nor earned.
@@ -329,6 +334,56 @@ ledger_goal = Table(
     Column("updated_at", UTCDateTime(), nullable=False),
     CheckConstraint("id = 1"),
     CheckConstraint("target_amount > 0 AND target_amount <= 1000000000000"),
+)
+
+# One GPT review per pay cycle; analysing a cycle again replaces its row.
+ledger_reviews = Table(
+    "ledger_reviews", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("cycle_start", Date, nullable=False, unique=True, index=True),
+    Column("summary", String(2000), nullable=False),
+    Column("biggest_issue", String(600), nullable=False),
+    Column("good_points", JSON, nullable=False),
+    Column("cut_candidates", JSON, nullable=False),
+    Column("next_actions", JSON, nullable=False),
+    # What the review was based on, so the page can tell when records changed since.
+    Column("expense_total", BigInteger, nullable=False),
+    Column("expense_count", Integer, nullable=False),
+    Column("created_at", UTCDateTime(), nullable=False),
+    Column("updated_at", UTCDateTime(), nullable=False),
+    sqlite_autoincrement=True,
+)
+
+# The owner's standing monthly savings plan: what to set aside each payday.
+saving_plan_items = Table(
+    "saving_plan_items", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("name", String(60), nullable=False),
+    Column("amount", BigInteger, nullable=False),
+    Column("position", Integer, nullable=False),
+    Column("created_at", UTCDateTime(), nullable=False),
+    Column("updated_at", UTCDateTime(), nullable=False),
+    CheckConstraint("amount > 0 AND amount <= 1000000000000"),
+    sqlite_autoincrement=True,
+)
+
+# One pay cycle's copy of the plan, ticked off as each transfer is made. Rows keep
+# the name and amount from the day the cycle was started, so editing the plan
+# later does not rewrite what was done in the past.
+saving_plan_checks = Table(
+    "saving_plan_checks", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("cycle_start", Date, nullable=False, index=True),
+    Column("name", String(60), nullable=False),
+    Column("amount", BigInteger, nullable=False),
+    Column("position", Integer, nullable=False),
+    Column("completed", Boolean, nullable=False),
+    Column("completed_on", Date),
+    Column("created_at", UTCDateTime(), nullable=False),
+    Column("updated_at", UTCDateTime(), nullable=False),
+    UniqueConstraint("cycle_start", "position", name="uq_saving_plan_checks_cycle_position"),
+    CheckConstraint("amount > 0 AND amount <= 1000000000000"),
+    sqlite_autoincrement=True,
 )
 
 asset_snapshots = Table(
@@ -501,6 +556,16 @@ class Database:
                         + ("date(created_at)" if self.is_sqlite else "CAST(created_at AS DATE)")
                     )
             self._migrate_monthly_cadence()
+        # Before the type migration below, which copies every current column.
+        if "ledger_entries" in inspect(self.engine).get_table_names():
+            ledger_columns = {
+                column["name"] for column in inspect(self.engine).get_columns("ledger_entries")
+            }
+            if "category" not in ledger_columns:
+                with self.engine.begin() as connection:
+                    connection.exec_driver_sql(
+                        "ALTER TABLE ledger_entries ADD COLUMN category VARCHAR(16)"
+                    )
         self._migrate_ledger_entry_types()
         if "asset_snapshots" in inspect(self.engine).get_table_names():
             asset_columns = {

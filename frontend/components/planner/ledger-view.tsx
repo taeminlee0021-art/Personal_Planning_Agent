@@ -1,15 +1,17 @@
 "use client"
 
 import { FormEvent, useMemo, useRef, useState } from "react"
-import { ChartLine, Check, ChevronLeft, ChevronRight, Landmark, Pencil, PiggyBank, Plane, Plus, Save, Trash2, Undo2, Wallet, X } from "lucide-react"
-import type { AssetSnapshot, LedgerDraft, LedgerEntry, LedgerEntryType, LedgerGoal, LedgerNecessity, TodayItem } from "@/lib/types"
+import { ChartLine, Check, ChevronLeft, ChevronRight, Landmark, LoaderCircle, Pencil, PiggyBank, Plane, Plus, Save, Sparkles, Trash2, Undo2, Wallet, X } from "lucide-react"
+import type { AssetSnapshot, LedgerCategory, LedgerDraft, LedgerEntry, LedgerEntryType, LedgerGoal, LedgerNecessity, LedgerReview, SavingPlanState, TodayItem } from "@/lib/types"
 import { dateKey } from "@/components/planner/helpers"
 import { LedgerCharts } from "@/components/planner/ledger-charts"
-import { PAY_DAY, cycleEnd, cycleStart, dayLabel, formatDigits, won } from "@/components/planner/ledger-utils"
+import { PAY_DAY, UNCATEGORIZED, categoryMeta, categoryOrder, cycleEnd, cycleStart, dayLabel, formatDigits, necessityMeta, necessityOrder, won } from "@/components/planner/ledger-utils"
+import { SavingPlan } from "@/components/planner/saving-plan"
 import { PiggyBank as PiggyBankCard, type PiggyBurst } from "@/components/planner/piggy-bank"
 import { LoadingCards } from "@/components/planner/shared"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 
 const MAX_AMOUNT = 1_000_000_000
@@ -25,16 +27,9 @@ const typeMeta: Record<LedgerEntryType, { label: string; short: string; placeLab
   RESISTED: { label: "절제", short: "절제", placeLabel: "사고 싶었던 것", amountLabel: "참은 금액", placeholder: "예: 배달 야식, 새 운동화, 택시", chip: "bg-[#FFF1CC] text-[#8A6A12]", amount: "text-[#B7791F]", sign: "" },
 }
 
-const necessityOrder: LedgerNecessity[] = ["ESSENTIAL", "FLEXIBLE", "AVOIDABLE"]
-const necessityMeta: Record<LedgerNecessity, { label: string; hint: string; chip: string; bar: string; selected: string }> = {
-  ESSENTIAL: { label: "꼭 필요", hint: "월세·공과금·식비처럼 반드시 나가는 돈", chip: "bg-[#E4EEFF] text-[#3F5FA8]", bar: "bg-[#8AB4FF]", selected: "border-[#8AB4FF] bg-[#EEF4FF]" },
-  FLEXIBLE: { label: "줄일 수 있음", hint: "필요했지만 덜 쓸 수 있었던 돈", chip: "bg-[#FFF1CC] text-[#8A6A12]", bar: "bg-[#F2C94C]", selected: "border-[#F2C94C] bg-[#FFF8E1]" },
-  AVOIDABLE: { label: "안 써도 됐음", hint: "없어도 괜찮았던 돈", chip: "bg-[#FFD0E1] text-[#C0456B]", bar: "bg-[#F48FB1]", selected: "border-[#F48FB1] bg-[#FFEEF4]" },
-}
-
 const sumOf = (items: LedgerEntry[], type: LedgerEntryType) => items.reduce((sum, entry) => entry.entry_type === type ? sum + entry.amount : sum, 0)
 
-export function LedgerView({ loading, entries, assets, goal, todayPrompt, addEntry, editEntry, removeEntry, setTodayDone, saveAsset, removeAsset, saveGoal }: {
+export function LedgerView({ loading, entries, assets, goal, todayPrompt, addEntry, editEntry, removeEntry, setTodayDone, saveAsset, removeAsset, saveGoal, reviews, analyzeCycle, savingPlan, saveSavingPlan, startSavingCycle, setSavingCheck, removeSavingCycle }: {
   loading: boolean
   entries: LedgerEntry[]
   assets: AssetSnapshot[]
@@ -47,6 +42,14 @@ export function LedgerView({ loading, entries, assets, goal, todayPrompt, addEnt
   saveAsset: (day: string, amount: number, travelAmount: number) => Promise<void>
   removeAsset: (id: number) => Promise<void>
   saveGoal: (amount: number) => Promise<void>
+  reviews: LedgerReview[]
+  analyzeCycle: (cycleStart: string) => Promise<void>
+  // Null while loading, and on a backend that does not have the savings plan yet.
+  savingPlan: SavingPlanState | null
+  saveSavingPlan: (items: { name: string; amount: number }[]) => Promise<boolean>
+  startSavingCycle: (cycleStart: string) => Promise<boolean>
+  setSavingCheck: (id: number, completed: boolean) => Promise<boolean>
+  removeSavingCycle: (cycleStart: string) => Promise<boolean>
 }) {
   const today = dateKey(new Date())
   const formRef = useRef<HTMLFormElement>(null)
@@ -56,6 +59,10 @@ export function LedgerView({ loading, entries, assets, goal, todayPrompt, addEnt
   const [amountDigits, setAmountDigits] = useState("")
   // Deliberately unselected: every expense gets a conscious judgment.
   const [necessity, setNecessity] = useState<LedgerNecessity | null>(null)
+  const [category, setCategory] = useState<LedgerCategory | null>(null)
+  const [tab, setTab] = useState<"ledger" | "plan">("ledger")
+  const [reviewing, setReviewing] = useState(false)
+  const [reviewOpen, setReviewOpen] = useState(false)
   const [editingId, setEditingId] = useState<number | null>(null)
   const [saving, setSaving] = useState(false)
   const [settling, setSettling] = useState(false)
@@ -64,7 +71,7 @@ export function LedgerView({ loading, entries, assets, goal, todayPrompt, addEnt
   const [burst, setBurst] = useState<PiggyBurst | null>(null)
 
   const amount = Number(amountDigits || 0)
-  const canSave = place.trim().length > 0 && amount > 0 && amount <= MAX_AMOUNT && (entryType !== "EXPENSE" || necessity !== null)
+  const canSave = place.trim().length > 0 && amount > 0 && amount <= MAX_AMOUNT && (entryType !== "EXPENSE" || (necessity !== null && category !== null))
   const done = todayPrompt?.status === "COMPLETED"
 
   const start = cycleStart(today, offset)
@@ -75,11 +82,29 @@ export function LedgerView({ loading, entries, assets, goal, todayPrompt, addEnt
     for (const entry of period) if (entry.entry_type === "EXPENSE" && entry.necessity) byLevel[entry.necessity] += entry.amount
     return { income: sumOf(period, "INCOME"), expense: sumOf(period, "EXPENSE"), saving: sumOf(period, "SAVING"), resisted: sumOf(period, "RESISTED"), resistedCount: period.filter((entry) => entry.entry_type === "RESISTED").length, byLevel, reducible: byLevel.FLEXIBLE + byLevel.AVOIDABLE }
   }, [period])
+  // Each category's spending split by how necessary it was; expenses saved before categories existed are grouped apart.
+  const byCategory = useMemo(() => {
+    const rows = new Map<LedgerCategory | "NONE", { total: number; byLevel: Record<LedgerNecessity, number> }>()
+    for (const entry of period) {
+      if (entry.entry_type !== "EXPENSE" || !entry.necessity) continue
+      const key = entry.category ?? "NONE"
+      const row = rows.get(key) ?? { total: 0, byLevel: { ESSENTIAL: 0, FLEXIBLE: 0, AVOIDABLE: 0 } }
+      row.total += entry.amount
+      row.byLevel[entry.necessity] += entry.amount
+      rows.set(key, row)
+    }
+    return [...rows.entries()].map(([key, row]) => ({ key, label: key === "NONE" ? UNCATEGORIZED : categoryMeta[key].label, ...row })).sort((left, right) => right.total - left.total)
+  }, [period])
   const days = useMemo(() => {
     const groups = new Map<string, LedgerEntry[]>()
     for (const entry of period) groups.set(entry.entry_date, [...(groups.get(entry.entry_date) ?? []), entry])
     return [...groups.entries()]
   }, [period])
+  const review = reviews.find((item) => item.cycle_start === start)
+  const cycleText = `${dayLabel(start, { month: "numeric", day: "numeric" })} ~ ${dayLabel(end, { month: "numeric", day: "numeric" })}`
+  const expenseCount = period.filter((entry) => entry.entry_type === "EXPENSE").length
+  // The review describes the records as they were; say so when they have changed since.
+  const reviewStale = review !== undefined && (review.expense_total !== summary.expense || review.expense_count !== expenseCount)
   const todayEntries = entries.filter((entry) => entry.entry_date === today)
   const totalsText = (items: LedgerEntry[], always: LedgerEntryType | null) => typeOrder
     .map((type) => ({ type, total: sumOf(items, type) }))
@@ -98,12 +123,12 @@ export function LedgerView({ loading, entries, assets, goal, todayPrompt, addEnt
     return { saved: kept.reduce((sum, entry) => sum + entry.amount, 0), count: kept.length }
   }, [entries, goal])
 
-  function resetForm() { setPlace(""); setAmountDigits(""); setNecessity(null); setEditingId(null) }
+  function resetForm() { setPlace(""); setAmountDigits(""); setNecessity(null); setCategory(null); setEditingId(null) }
 
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (!canSave) return
-    const draft: LedgerDraft = { entry_date: entryDate, entry_type: entryType, place: place.trim(), amount, necessity: entryType === "EXPENSE" ? necessity : null }
+    const draft: LedgerDraft = { entry_date: entryDate, entry_type: entryType, place: place.trim(), amount, necessity: entryType === "EXPENSE" ? necessity : null, category: entryType === "EXPENSE" ? category : null }
     setSaving(true)
     try {
       if (editingId !== null) await editEntry(editingId, draft)
@@ -123,13 +148,19 @@ export function LedgerView({ loading, entries, assets, goal, todayPrompt, addEnt
 
   function startEdit(entry: LedgerEntry) {
     setEditingId(entry.id); setEntryDate(entry.entry_date); setEntryType(entry.entry_type)
-    setPlace(entry.place); setAmountDigits(String(entry.amount)); setNecessity(entry.necessity)
+    setPlace(entry.place); setAmountDigits(String(entry.amount)); setNecessity(entry.necessity); setCategory(entry.category)
     formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
   }
 
   async function remove(id: number) {
     await removeEntry(id)
     if (editingId === id) resetForm()
+  }
+
+  async function runReview() {
+    if (reviewing) return
+    setReviewing(true)
+    try { await analyzeCycle(start) } finally { setReviewing(false) }
   }
 
   async function settle(completed: boolean) {
@@ -143,9 +174,14 @@ export function LedgerView({ loading, entries, assets, goal, todayPrompt, addEnt
   return <section aria-labelledby="ledger-heading">
     <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
       <div><p className="mb-1 text-sm font-semibold text-[#E85D8E]">LEDGER</p><h2 id="ledger-heading" className="font-display text-xl text-[#2B3561] md:text-2xl">돈이 어디로 가는지 적어봐요</h2><p className="mt-2 text-sm text-[#8A8FA8]">쓴 돈마다 꼭 필요했는지 표시하면, 돈이 모이지 않는 이유가 보입니다.</p></div>
-      <Button type="button" variant={showCharts ? "default" : "outline"} aria-pressed={showCharts} onClick={() => setShowCharts(!showCharts)} className={`h-10 rounded-full ${showCharts ? "bg-[#2B3561] hover:bg-[#3A4578]" : ""}`}><ChartLine />{showCharts ? "그래프 닫기" : "그래프로 보기"}</Button>
+      {tab === "ledger" && <Button type="button" variant={showCharts ? "default" : "outline"} aria-pressed={showCharts} onClick={() => setShowCharts(!showCharts)} className={`h-10 rounded-full ${showCharts ? "bg-[#2B3561] hover:bg-[#3A4578]" : ""}`}><ChartLine />{showCharts ? "그래프 닫기" : "그래프로 보기"}</Button>}
     </div>
 
+    <div role="tablist" aria-label="가계부 화면" className="mb-6 grid grid-cols-2 gap-1 rounded-2xl bg-[#F6F2F9] p-1 sm:w-80">
+      {(["ledger", "plan"] as const).map((id) => <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={`h-11 rounded-xl text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4A3C0] ${tab === id ? "bg-white text-[#2B3561] shadow-sm" : "text-[#8A8FA8] hover:text-[#4A5590]"}`}>{id === "ledger" ? "가계부" : "저축 계획"}</button>)}
+    </div>
+
+    {tab === "plan" ? <SavingPlan plan={savingPlan} loading={loading} today={today} savePlan={saveSavingPlan} startCycle={startSavingCycle} setCheck={setSavingCheck} removeCycle={removeSavingCycle} /> : <>
     {goal && <PiggyBankCard target={goal.target_amount} periodStart={goal.period_start} periodEnd={goal.period_end} saved={piggy.saved} count={piggy.count} burst={burst} saveGoal={saveGoal} />}
 
     {showCharts && <LedgerCharts assets={assets} entries={entries} today={today} />}
@@ -165,6 +201,13 @@ export function LedgerView({ loading, entries, assets, goal, todayPrompt, addEnt
           <label className="mt-4 grid gap-1.5 text-sm font-medium">{typeMeta[entryType].amountLabel}<span className="relative"><Input required inputMode="numeric" autoComplete="off" value={formatDigits(amountDigits)} onChange={(event) => setAmountDigits(event.target.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, 10))} placeholder="0" className="h-11 pr-9 text-right text-base tabular-nums" /><span className="pointer-events-none absolute inset-y-0 right-3 grid place-items-center text-sm text-[#8A8FA8]">원</span></span></label>
           {amount > MAX_AMOUNT && <p role="alert" className="mt-1 text-xs text-[#C0456B]">금액은 10억 원 이하로 입력해 주세요.</p>}
 
+          {entryType === "EXPENSE" && <fieldset className="mt-4">
+            <legend className="text-sm font-medium">어디에 쓴 돈인가요?</legend>
+            <div role="radiogroup" aria-label="지출 분류" className="mt-2 flex flex-wrap gap-2">
+              {categoryOrder.map((item) => <button key={item} type="button" role="radio" aria-checked={category === item} title={categoryMeta[item].hint} onClick={() => setCategory(item)} className={`h-10 rounded-full border px-3.5 text-sm font-semibold transition ${category === item ? "border-[#2B3561] bg-[#2B3561] text-white" : "border-[#E3DCEA] bg-white text-[#5A6185] hover:bg-[#FBF9FC]"}`}>{categoryMeta[item].label}</button>)}
+            </div>
+            {category !== null && <p className="mt-1.5 text-xs text-[#8A8FA8]">{categoryMeta[category].hint}</p>}
+          </fieldset>}
           {entryType === "EXPENSE" && <fieldset className="mt-4">
             <legend className="text-sm font-medium">꼭 써야 했던 돈인가요?</legend>
             <div role="radiogroup" aria-label="필수 지출 레벨" className="mt-2 grid gap-2">
@@ -190,6 +233,29 @@ export function LedgerView({ loading, entries, assets, goal, todayPrompt, addEnt
           {done
             ? <Button type="button" variant="ghost" size="sm" disabled={settling} onClick={() => void settle(false)} className="mt-3 text-[#5A6185]"><Undo2 />완료 취소</Button>
             : <Button type="button" disabled={settling} onClick={() => void settle(true)} className="mt-3 h-11 w-full rounded-xl bg-[#E85D8E] text-white hover:bg-[#D94C7E]"><Check />{settling ? "처리 중" : "작성 완료"}</Button>}
+        </section>
+
+        {/* Kept small here; the review itself opens in a dialog only when asked for. */}
+        <section aria-labelledby="ledger-review-heading" className="flex items-center justify-between gap-3 rounded-[1.35rem] border border-[#EFE9F4] bg-white px-4 py-3">
+          <div className="min-w-0"><h3 id="ledger-review-heading" className="flex items-center gap-1.5 text-sm font-bold text-[#2F3660]"><Sparkles className="size-4 shrink-0 text-[#E85D8E]" />AI 가계부 평가</h3><p className="mt-0.5 text-xs text-[#8A8FA8]">{cycleText} 주기 · {review ? `${dayLabel(dateKey(review.updated_at), { month: "numeric", day: "numeric" })} 평가${reviewStale ? ", 이후 기록 바뀜" : ""}` : "아직 평가 전"}</p></div>
+          <Dialog open={reviewOpen} onOpenChange={setReviewOpen}>
+            <DialogTrigger asChild><Button type="button" size="sm" variant="outline" className="h-9 shrink-0 rounded-full">{review ? "평가 보기" : "평가하기"}</Button></DialogTrigger>
+            <DialogContent className="max-h-[88svh] overflow-y-auto rounded-[1.35rem] sm:max-w-2xl">
+              <DialogHeader><DialogTitle className="flex items-center gap-2 text-left text-[#2F3660]"><Sparkles className="size-5 shrink-0 text-[#E85D8E]" />{cycleText} 가계부 평가</DialogTitle><DialogDescription className="text-left leading-6">분류와 필요도를 바탕으로 돈이 어디서 새는지 짚어 줍니다.{offset === 0 && " 아직 진행 중인 주기라 지금까지 적은 기록만으로 평가합니다."} 평가할 때 이 주기에 적은 사용처와 금액이 OpenAI로 전송됩니다.</DialogDescription></DialogHeader>
+              <div>
+                <Button type="button" disabled={reviewing || expenseCount === 0} onClick={() => void runReview()} className="h-11 w-full bg-[#2B3561] hover:bg-[#3A4578] sm:w-auto">{reviewing ? <LoaderCircle className="animate-spin" /> : <Sparkles />}{reviewing ? "평가 중 (최대 1분)" : review ? "다시 평가하기" : "GPT로 평가하기"}</Button>
+                {expenseCount === 0 && <p className="mt-2 text-xs text-[#8A8FA8]">이 주기에 적은 지출이 있어야 평가할 수 있습니다.</p>}
+              </div>
+              {review && <div className="space-y-4 border-t border-[#E3DCEA] pt-4">
+                {reviewStale && <p role="status" className="rounded-xl border border-[#F2DE9A] bg-[#FFFBEA] px-3 py-2 text-xs leading-5 text-[#8A6A12]">평가한 뒤에 지출 기록이 바뀌었습니다. 아래 내용은 {won(review.expense_total)} · {review.expense_count}건을 기준으로 한 평가입니다.</p>}
+                <p className="break-words leading-7 text-[#2F3660]">{review.summary}</p>
+                {review.biggest_issue && <div className="rounded-xl border border-[#F7C6D3] bg-[#FFF1F4] p-4"><h4 className="font-bold text-[#A63A5C]">가장 크게 샌 곳</h4><p className="mt-2 break-words text-sm leading-6 text-[#7B4A5A]">{review.biggest_issue}</p></div>}
+                {review.next_actions.length > 0 && <div className="rounded-xl border border-[#D7C8F0] bg-[#FBF9FC] p-4"><h4 className="font-bold text-[#4A5590]">다음 주기에 바꿀 것</h4><ol className="mt-2 space-y-2 text-sm leading-6 text-[#2F3660]">{review.next_actions.map((item, index) => <li key={`${index}:${item}`} className="flex gap-2"><span className="grid size-6 shrink-0 place-items-center rounded-full bg-[#E85D8E] text-xs font-bold text-white">{index + 1}</span><span className="min-w-0 break-words">{item}</span></li>)}</ol></div>}
+                <div className="grid gap-4 sm:grid-cols-2"><ReviewList title="줄일 수 있는 지출" items={review.cut_candidates} tone="cut" /><ReviewList title="잘한 점" items={review.good_points} tone="good" /></div>
+                <p className="text-xs text-[#8A8FA8]">{dayLabel(dateKey(review.updated_at), { month: "long", day: "numeric" })} 평가 · AI가 쓴 참고 의견이며 금융 상품 추천은 하지 않습니다.</p>
+              </div>}
+            </DialogContent>
+          </Dialog>
         </section>
       </div>
 
@@ -221,6 +287,15 @@ export function LedgerView({ loading, entries, assets, goal, todayPrompt, addEnt
               <p className="mt-3 rounded-xl bg-[#FBF9FC] px-3 py-2 text-sm text-[#5A6185]">줄일 수 있었던 돈은 <strong className="text-[#2B3561]">{won(summary.reducible)}</strong>으로, 지출의 {share(summary.reducible)}%입니다.</p>
             </>}
           </div>
+
+          <div className="mt-5 border-t border-[#EFE9F4] pt-4">
+            <h3 className="text-sm font-bold text-[#2F3660]">어디에 얼마나 썼나요</h3>
+            {byCategory.length === 0 ? <p className="mt-2 text-sm text-[#A3A7BC]">이 주기에 기록한 지출이 없습니다.</p> : <ul className="mt-3 grid gap-4">{byCategory.map((row) => <li key={row.key}>
+              <div className="flex items-baseline justify-between gap-3 text-sm"><span className="font-semibold text-[#2F3660]">{row.label}</span><span className="tabular-nums text-[#2F3660]"><span className="font-semibold">{won(row.total)}</span><span className="ml-2 inline-block w-10 text-right text-[#8A8FA8]">{share(row.total)}%</span></span></div>
+              <div role="img" aria-label={necessityOrder.map((level) => `${necessityMeta[level].label} ${won(row.byLevel[level])}`).join(", ")} className="mt-1.5 flex h-2.5 overflow-hidden rounded-full bg-[#F3EFF7]">{necessityOrder.map((level) => row.byLevel[level] > 0 && <span key={level} className={necessityMeta[level].bar} style={{ width: `${row.byLevel[level] / row.total * 100}%` }} />)}</div>
+              <p className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs text-[#5A6185]">{necessityOrder.filter((level) => row.byLevel[level] > 0).map((level) => <span key={level} className="inline-flex items-center gap-1.5"><span aria-hidden="true" className={`size-2 rounded-full ${necessityMeta[level].bar}`} />{necessityMeta[level].label}<span className="font-semibold tabular-nums text-[#2F3660]">{won(row.byLevel[level])}</span></span>)}</p>
+            </li>)}</ul>}
+          </div>
         </section>
 
         <section className="min-w-0 rounded-[1.35rem] border bg-white" aria-label="가계부 기록">
@@ -231,7 +306,7 @@ export function LedgerView({ loading, entries, assets, goal, todayPrompt, addEnt
               const meta = typeMeta[entry.entry_type]
               const level = entry.entry_type === "EXPENSE" && entry.necessity ? necessityMeta[entry.necessity] : null
               return <li key={entry.id} className={`flex items-center gap-2 px-4 py-3 sm:gap-3 sm:px-5 ${editingId === entry.id ? "bg-[#FFF8FB]" : ""}`}>
-                <div className="min-w-0 flex-1"><p className="break-words font-medium text-[#2F3660]">{entry.place}</p><span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[0.7rem] font-semibold ${level ? level.chip : meta.chip}`}>{level ? level.label : meta.label}</span></div>
+                <div className="min-w-0 flex-1"><p className="break-words font-medium text-[#2F3660]">{entry.place}</p><p className="mt-1 flex flex-wrap gap-1">{entry.entry_type === "EXPENSE" && <span className="rounded-full bg-[#F3EFF7] px-2 py-0.5 text-[0.7rem] font-semibold text-[#5A6185]">{entry.category ? categoryMeta[entry.category].label : UNCATEGORIZED}</span>}<span className={`rounded-full px-2 py-0.5 text-[0.7rem] font-semibold ${level ? level.chip : meta.chip}`}>{level ? level.label : meta.label}</span></p></div>
                 <p className={`shrink-0 text-right font-bold tabular-nums ${meta.amount}`}>{meta.sign}{won(entry.amount)}</p>
                 <div className="flex shrink-0 gap-0.5"><Button type="button" size="icon" variant="ghost" aria-label={`${entry.place} 수정`} onClick={() => startEdit(entry)} className="size-8 text-[#5A6185]"><Pencil className="size-4" /></Button><AlertDialog><AlertDialogTrigger asChild><Button type="button" size="icon" variant="ghost" aria-label={`${entry.place} 삭제`} className="size-8 text-[#C06A84]"><Trash2 className="size-4" /></Button></AlertDialogTrigger><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>이 기록을 삭제할까요?</AlertDialogTitle><AlertDialogDescription>{entry.place} · {won(entry.amount)} 기록이 삭제되며 되돌릴 수 없습니다.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>취소</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => void remove(entry.id)}>삭제</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog></div>
               </li>
@@ -240,7 +315,12 @@ export function LedgerView({ loading, entries, assets, goal, todayPrompt, addEnt
         </section>
       </div>
     </div>
+    </>}
   </section>
+}
+
+function ReviewList({ title, items, tone }: { title: string; items: string[]; tone: "good" | "cut" }) {
+  return <div className={`rounded-xl border p-4 ${tone === "good" ? "border-[#CFE3D6] bg-[#F1F8F3]" : "border-[#F2DE9A] bg-[#FFFBEA]"}`}><h4 className="font-bold text-[#2F3660]">{title}</h4>{items.length ? <ul className="mt-2 space-y-2 text-sm leading-6 text-[#5A6185]">{items.map((item, index) => <li key={`${index}:${item}`} className="break-words">• {item}</li>)}</ul> : <p className="mt-2 text-sm text-[#A3A7BC]">해당 없음</p>}</div>
 }
 
 // One total per payday, with the travel fund next to it. It is keyed by the cycle and the saved amounts so the fields restart from the stored values.

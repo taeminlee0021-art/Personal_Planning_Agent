@@ -2431,3 +2431,84 @@ statements that the responsive frontend is absent. Phase 7 has not been started.
   `/api/health`, `/api/supplements` still 302 to Access without login.
   Not confirmed by the owner in the live app yet. The ChatGPT Sites frontend
   still needs the owner's Codex publish from main.
+
+## 2026-12-25 - Local draft: expense categories and a monthly savings plan
+
+- Owner request (with a screenshot of another app's "월급 계획" tab as the
+  model): let expenses be given a category (식대, 교통비, 취미, 기타, and one
+  for relationships whose name they were unsure of), get monthly statistics such
+  as how much of 식대 was "안 써도 됐음" versus "꼭 필요", and add a savings
+  plan that they can define and tick off as completed.
+- Already there: every expense has a necessity level (ESSENTIAL / FLEXIBLE /
+  AVOIDABLE), so only the category was missing for the statistics.
+- Interpretation (mine, not confirmed):
+  - Categories are a fixed list: FOOD 식대, TRANSPORT 교통비, HOBBY 취미,
+    SOCIAL "모임·경조사" (my name for the relationships category), ETC 기타.
+  - "달마다" follows the ledger's pay cycle (25th to 24th), like every other
+    ledger summary, not the calendar month.
+  - The savings plan has names and amounts only; the screenshot's salary total,
+    unallocated amount and item type tags were left out because the owner said
+    it is precisely a savings plan. A cycle is started explicitly, as in the
+    screenshot, and keeps its own copy of the plan.
+  - Ticking a plan item does not create a ledger SAVING entry.
+- `ledger_entries.category` (VARCHAR(16), nullable, no CHECK so the list can
+  grow without a constraint migration; the input model validates it). Existing
+  databases get `ALTER TABLE ledger_entries ADD COLUMN category VARCHAR(16)` at
+  startup, before the older type-CHECK rebuild that copies every column. The
+  backend accepts an expense without a category (older rows, older client);
+  the form requires one for every new or edited expense.
+- New tables `saving_plan_items` (the standing plan, rewritten as a whole on
+  save) and `saving_plan_checks` (one row per item and pay cycle with name,
+  amount, completed, completed_on). A cycle must start on the 25th, may not be
+  in the future, and can be deleted and started again.
+- Frontend: category chips in the expense form, a per-category breakdown by
+  necessity in the cycle summary, a third chart (stacked by necessity over six
+  cycles with a category picker), and a "저축 계획" tab inside the ledger page.
+  Necessity and category labels now live in `ledger-utils.ts`.
+- Verification: 274 backend tests passed (7 new in `test_saving_plan.py`; the
+  legacy-table test in `test_ledger.py` now rebuilds the old table with an
+  explicit column list, which also covers a table missing both RESISTED and
+  category); tsc, ESLint and the Vinext production build passed. In the local
+  preview the existing database gained the column with its 17 entries kept;
+  a categorized expense was saved through the form (the save button stays
+  disabled until both category and necessity are chosen); the breakdown and the
+  category chart showed the seeded data; a plan was created, a cycle started and
+  an item ticked; no horizontal overflow at 375px.
+- Not verified: the ALTER and the new tables on real PostgreSQL. Not committed
+  or deployed; waiting for the owner's go-ahead.
+
+## 2026-12-25 - Local draft: GPT review of a pay cycle's spending
+
+- Owner request: add a GPT evaluation to the ledger, like the weekly diet
+  review. While it was being built the owner asked to move it: small, under the
+  "작성 완료" box, and shown large only when they click it.
+- `app/ledger_review.py` follows `app/diet.py`: bounded `LedgerAnalysis`
+  (summary, biggest_issue, good_points, cut_candidates, next_actions), strict
+  JSON schema, `reasoning.effort` low, `store=False`. The service builds the
+  payload with every total already calculated (totals, by necessity, by category
+  with the necessity split, the previous cycle's totals, the cycle's expenses
+  capped at the 300 largest, resisted purchases, the cycle's savings checklist).
+  The instructions tell the model to trust the owner's own necessity labels, to
+  treat a cycle in progress as a partial record, and not to recommend financial
+  products.
+- Interpretation (mine, not confirmed): one review per pay cycle (the cycle
+  shown in the summary), not per week, because the ledger's statistics are per
+  cycle. `ledger_reviews` keeps one row per cycle with the expense total and
+  count it was based on; the page says when records changed afterwards.
+- Model: `OPENAI_LEDGER_MODEL` if set, otherwise `OPENAI_MODEL` (gpt-6-luna in
+  production, the model the workout planner is verified to work with), not the
+  diet review's default.
+- UI: a one-line "AI 가계부 평가" card under the "작성 완료" box; its button
+  opens a dialog with the "GPT로 평가하기" button and the saved review.
+- Privacy note shown in the dialog: the cycle's places and amounts are sent to
+  OpenAI when a review is requested. Nothing is sent without that click.
+- Verification: 282 backend tests passed (8 new in `test_ledger_review.py`,
+  including the payload numbers, the cap, replacement of a cycle's review, an
+  injected runner through the API and 503 without a key); tsc, ESLint and the
+  Vinext production build passed. In the local preview the card sits under the
+  "작성 완료" box and the dialog renders a hand-written sample review (inserted
+  into the throwaway preview database, marked "(예시)"); it scrolls inside the
+  screen at 375px.
+- Not verified: a real OpenAI call. This PC has no API key, so the request
+  format and the quality of the text can only be checked in production.
+  Not committed or deployed; waiting for the owner's go-ahead.

@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Request, Response, Body
@@ -8,9 +9,11 @@ from app.api.schemas import (
     TodayItemsReorder, TodayItemUpdate, WeightRecordResponse, WorkoutSessionResponse, WorkoutSettingsResponse, WorkoutWeekResponse, GratitudeEntryResponse, PhotoResponse,
     TodayPromptStatusUpdate, LedgerEntryResponse, LedgerSettingsResponse, LedgerGoalResponse,
     AssetSnapshotResponse, InjectionStateResponse, BucketItemResponse, SupplementStateResponse,
+    SavingPlanStateResponse, LedgerReviewResponse,
 )
 from app.actions import ActionResponse, ActionService, ApprovalSelection
 from app.inputs import BodySettingsInput, MealEntryInput, RecurringTaskInput, ScheduleInput, TodayItemInput, WeightRecordInput, WorkoutSessionInput, WorkoutSettingsInput, GratitudeEntryInput, BucketItemInput, SupplementInput, SupplementIntakeInput, SupplementDayInput, LedgerEntryInput, LedgerGoalInput, AssetSnapshotInput, InjectionRecordInput, InjectionShiftInput, PhotoInput, PhotoCaptionInput, PhotosReorderInput
+from app.inputs import LedgerReviewInput, SavingPlanCycleInput, SavingPlanInput
 from app.models import Task
 from app.planning import Preferences
 from app.storage_service import DatabasePlanningService
@@ -296,6 +299,50 @@ def delete_gratitude_entry(identifier: Identifier, service: Service):
 def ledger_settings(service: Service):
     """The ledger stays hidden until its start date in Asia/Seoul time."""
     return service.get_ledger_settings()
+
+
+@router.get("/ledger/reviews", response_model=list[LedgerReviewResponse], tags=["Ledger"])
+def ledger_reviews(service: Service):
+    """Saved GPT reviews, newest pay cycle first."""
+    return service.list_ledger_reviews()
+
+
+@router.post("/ledger/reviews/analyze", response_model=LedgerReviewResponse, tags=["Ledger"])
+def analyze_ledger_cycle(value: LedgerReviewInput, request: Request, service: Service):
+    """Ask GPT to review one pay cycle's spending; the result replaces that cycle's review."""
+    payload = service.ledger_review_payload(value.cycle_start)
+    analysis = request.app.state.ledger_runner(payload)
+    return service.save_ledger_analysis(value.cycle_start, analysis)
+
+
+# Declared before /ledger/{identifier} so "saving-plan" is not read as an entry id.
+@router.get("/ledger/saving-plan", response_model=SavingPlanStateResponse, tags=["Ledger"])
+def saving_plan(service: Service):
+    """The standing monthly savings plan and every pay cycle started from it."""
+    return service.get_saving_plan()
+
+
+@router.put("/ledger/saving-plan", response_model=SavingPlanStateResponse, tags=["Ledger"])
+def save_saving_plan(value: SavingPlanInput, service: Service):
+    """Replace the plan. Cycles that were already started keep their own copy."""
+    return service.save_saving_plan(value)
+
+
+@router.post("/ledger/saving-plan/cycles", response_model=SavingPlanStateResponse, status_code=201, tags=["Ledger"])
+def start_saving_cycle(value: SavingPlanCycleInput, service: Service):
+    """Copy the current plan into a checklist for one pay cycle."""
+    return service.start_saving_cycle(value)
+
+
+@router.delete("/ledger/saving-plan/cycles/{cycle_start}", response_model=SavingPlanStateResponse, tags=["Ledger"])
+def delete_saving_cycle(cycle_start: date, service: Service):
+    return service.delete_saving_cycle(cycle_start)
+
+
+@router.put("/ledger/saving-plan/checks/{identifier}", response_model=SavingPlanStateResponse, tags=["Ledger"])
+def set_saving_check(identifier: Identifier, value: TodayPromptStatusUpdate, service: Service):
+    """Tick one planned transfer off, or untick it (`{"completed": true}`)."""
+    return service.set_saving_check(identifier, value.completed)
 
 
 # Declared before /ledger/{identifier} so "assets" is not read as an entry id.

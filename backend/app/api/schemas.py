@@ -217,6 +217,48 @@ class LedgerEntryResponse(LedgerEntryInput):
     updated_at: AwareDatetime
 
 
+class LedgerReviewResponse(Model):
+    id: int
+    cycle_start: date
+    summary: str
+    biggest_issue: str
+    good_points: list[str]
+    cut_candidates: list[str]
+    next_actions: list[str]
+    # The cycle's expense total and count when it was reviewed.
+    expense_total: int
+    expense_count: int
+    created_at: AwareDatetime
+    updated_at: AwareDatetime
+
+
+class SavingPlanItemResponse(Model):
+    id: int
+    name: str
+    amount: int
+
+
+class SavingPlanCheckResponse(Model):
+    id: int
+    name: str
+    amount: int
+    completed: bool
+    completed_on: date | None
+
+
+class SavingPlanCycleResponse(Model):
+    cycle_start: date
+    checks: list[SavingPlanCheckResponse]
+
+
+class SavingPlanStateResponse(Model):
+    # The payday that opened the cycle in progress.
+    current_cycle_start: date
+    items: list[SavingPlanItemResponse]
+    # Newest first; only cycles the owner started.
+    cycles: list[SavingPlanCycleResponse]
+
+
 class LedgerSettingsResponse(Model):
     start_date: date
     active: bool

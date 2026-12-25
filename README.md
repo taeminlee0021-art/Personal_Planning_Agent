@@ -428,6 +428,25 @@ Phase 5 승인 → Phase 6 반응형 웹 → **Phase 7 배포 준비**.
 않아 숨겨 두었으며, `frontend/components/planner-app.tsx`의 `PLANNER_VISIBLE`을 `true`로
 바꾸면 다시 나타납니다. 백엔드의 플래너 API는 그대로입니다.
 
+지출에는 분류(식대 / 교통비 / 취미 / 모임·경조사 / 기타)도 고릅니다. 월급 주기 요약의
+`어디에 얼마나 썼나요`는 분류마다 합계와 함께 꼭 필요 / 줄일 수 있음 / 안 써도 됐음이 각각
+얼마였는지 보여 주고, `그래프로 보기`의 `분류별 지출, 얼마나 필요했나`는 분류를 골라 최근
+6번의 월급 주기를 나란히 비교합니다. 분류가 생기기 전에 적은 지출은 `분류 없음`으로 묶이며
+기록을 수정해 분류를 넣을 수 있습니다.
+
+가계부 화면의 `저축 계획` 탭에는 매달 옮길 곳과 금액(예: 주택청약 20,000원)을 계획으로
+저장합니다. 월급 주기마다 `이 주기 수행 시작`을 누르면 그때의 계획이 체크리스트로 복사되고,
+옮긴 항목을 체크하면 완료일과 진행률이 남습니다. 나중에 계획을 고쳐도 이미 시작한 주기의
+체크리스트는 바뀌지 않습니다. 저축 계획의 체크는 가계부의 `저축·투자` 기록과 별개입니다.
+
+가계부 화면의 `작성 완료` 아래 `AI 가계부 평가`에서 `평가하기`를 누르면 창이 열리고,
+`GPT로 평가하기`로 지금 보고 있는 월급 주기의 지출을 평가받습니다. 합계와 분류별·필요도별
+금액은 앱이 미리 계산해 보내고, GPT는 요약, 가장 크게 샌 곳, 줄일 수 있는 지출, 잘한 점,
+다음 주기에 바꿀 것을 한국어로 돌려줍니다. 평가는 주기마다 하나씩 저장되며 다시 평가하면
+바뀝니다. 평가할 때 그 주기의 사용처·금액·분류·필요도, 참은 소비, 저축 계획 체크 여부,
+직전 주기의 합계가 OpenAI로 전송됩니다. 모델은 `OPENAI_MODEL`을 쓰고,
+`OPENAI_LEDGER_MODEL`을 설정하면 그 모델을 씁니다.
+
 `영양제` 메뉴에는 먹는 영양제 목록을 저장하고, 날짜별로 먹은 것에 체크한 뒤 그날
 어지러웠는지(`괜찮았어요` / `어지러웠어요`)를 답합니다. 오늘 체크리스트에는 `영양제 기록`이
 매일 추가되며, 그날의 어지러움 답을 남기면 완료됩니다(체크만으로는 완료되지 않습니다).
@@ -448,11 +467,17 @@ Phase 5 승인 → Phase 6 반응형 웹 → **Phase 7 배포 준비**.
 | GET / POST | /api/bucket-list | 버킷리스트 목록 / 추가(`{"title", "year"=2027, "completed"}`) |
 | PUT / DELETE | /api/bucket-list/{id} | 항목 수정·달성 처리 / 삭제 |
 | GET | /api/ledger/settings | 시작일과 현재 활성 여부 |
-| GET / POST | /api/ledger | 기록 목록 / 추가 |
+| GET / POST | /api/ledger | 기록 목록 / 추가 (지출은 `category`: FOOD·TRANSPORT·HOBBY·SOCIAL·ETC) |
 | PUT / DELETE | /api/ledger/{id} | 기록 수정 / 삭제 |
 | PUT | /api/ledger/today/status | 오늘 `가계부 쓰기` 완료·취소 (`{"completed": true}`) |
 | PUT | /api/body/meals/today/status | 오늘 `식단 기록` 완료·취소 |
 | GET / PUT | /api/ledger/goal | 절제 저금통의 1년 목표와 현재 기간 / 목표 저장(`{"target_amount"}`) |
+| GET | /api/ledger/reviews | 저장된 가계부 평가 목록(최근 주기부터) |
+| POST | /api/ledger/reviews/analyze | 한 월급 주기를 GPT로 평가(`{"cycle_start": "2026-12-25"}`) |
+| GET / PUT | /api/ledger/saving-plan | 저축 계획과 시작한 주기 목록 / 계획 전체 저장(`{"items": [{"name", "amount"}]}`) |
+| POST | /api/ledger/saving-plan/cycles | 월급 주기 체크리스트 시작(`{"cycle_start": "2026-12-25"}`) |
+| DELETE | /api/ledger/saving-plan/cycles/{cycle_start} | 그 주기의 수행 기록 삭제 |
+| PUT | /api/ledger/saving-plan/checks/{id} | 항목 완료·취소 (`{"completed": true}`) |
 | GET / PUT | /api/ledger/assets | 자산 기록 목록 / 날짜별 저장(`{"snapshot_date", "amount", "travel_amount"}`, 여행 자금은 생략하면 0) |
 | DELETE | /api/ledger/assets/{id} | 자산 기록 삭제 |
 | GET / POST | /api/body/injections | 마운자로 기록·예정일 조회 / 맞은 날짜 기록 |

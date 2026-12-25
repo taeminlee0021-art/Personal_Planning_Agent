@@ -297,6 +297,7 @@ export type BucketDraft = Pick<BucketItem, "year" | "title" | "completed">
 // RESISTED is a purchase that was wanted but skipped; it only feeds the yearly piggy bank.
 export type LedgerEntryType = "EXPENSE" | "INCOME" | "SAVING" | "RESISTED"
 export type LedgerNecessity = "ESSENTIAL" | "FLEXIBLE" | "AVOIDABLE"
+export type LedgerCategory = "FOOD" | "TRANSPORT" | "HOBBY" | "SOCIAL" | "ETC"
 
 export interface LedgerEntry {
   id: number
@@ -305,11 +306,54 @@ export interface LedgerEntry {
   place: string
   amount: number
   necessity: LedgerNecessity | null
+  // What an expense was for; null for other types and for expenses saved before categories existed.
+  category: LedgerCategory | null
   created_at: string
   updated_at: string
 }
 
-export type LedgerDraft = Pick<LedgerEntry, "entry_date" | "entry_type" | "place" | "amount" | "necessity">
+export type LedgerDraft = Pick<LedgerEntry, "entry_date" | "entry_type" | "place" | "amount" | "necessity" | "category">
+
+// One GPT review per pay cycle; expense_total and expense_count are what it was based on.
+export interface LedgerReview {
+  id: number
+  cycle_start: string
+  summary: string
+  biggest_issue: string
+  good_points: string[]
+  cut_candidates: string[]
+  next_actions: string[]
+  expense_total: number
+  expense_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface SavingPlanItem {
+  id: number
+  name: string
+  amount: number
+}
+
+export interface SavingPlanCheck {
+  id: number
+  name: string
+  amount: number
+  completed: boolean
+  completed_on: string | null
+}
+
+// One pay cycle's copy of the plan; it keeps the names and amounts from the day it was started.
+export interface SavingPlanCycle {
+  cycle_start: string
+  checks: SavingPlanCheck[]
+}
+
+export interface SavingPlanState {
+  current_cycle_start: string
+  items: SavingPlanItem[]
+  cycles: SavingPlanCycle[]
+}
 
 export interface LedgerSettings {
   start_date: string

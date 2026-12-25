@@ -354,7 +354,9 @@ def test_older_type_check_is_widened_and_keeps_rows(tmp_path):
         CHECK (amount > 0 AND amount <= 1000000000),
         CHECK (necessity IS NULL OR necessity IN ('ESSENTIAL', 'FLEXIBLE', 'AVOIDABLE'))
     )""")
-    connection.execute("INSERT INTO ledger_entries SELECT * FROM ledger_entries_new")
+    # That release had no category column, so the rebuild also has to cope with adding it first.
+    old_columns = "id, entry_date, entry_type, place, amount, necessity, created_at, updated_at"
+    connection.execute(f"INSERT INTO ledger_entries ({old_columns}) SELECT {old_columns} FROM ledger_entries_new")
     connection.execute("DROP TABLE ledger_entries_new")
     connection.execute("CREATE INDEX ix_ledger_entries_entry_date ON ledger_entries (entry_date)")
     connection.execute("UPDATE sqlite_sequence SET seq = ? WHERE name = 'ledger_entries'", (removed["id"],))

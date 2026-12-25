@@ -99,6 +99,9 @@ class LedgerEntryInput(Model):
     place: str = Field(min_length=1, max_length=120)
     amount: int = Field(gt=0, le=1_000_000_000, strict=True)
     necessity: Literal["ESSENTIAL", "FLEXIBLE", "AVOIDABLE"] | None = None
+    # What an expense was for. Optional so expenses from before categories existed
+    # (and an older client) stay valid; the form asks for it on every new expense.
+    category: Literal["FOOD", "TRANSPORT", "HOBBY", "SOCIAL", "ETC"] | None = None
 
     @model_validator(mode="after")
     def necessity_matches_type(self):
@@ -106,7 +109,36 @@ class LedgerEntryInput(Model):
             raise ValueError("Expense needs a necessity level")
         if self.entry_type != "EXPENSE" and self.necessity is not None:
             raise ValueError("Only an expense uses a necessity level")
+        if self.entry_type != "EXPENSE" and self.category is not None:
+            raise ValueError("Only an expense uses a category")
         return self
+
+
+class SavingPlanItemInput(Model):
+    name: str = Field(min_length=1, max_length=60)
+    amount: int = Field(gt=0, le=1_000_000_000_000, strict=True)
+
+
+class SavingPlanInput(Model):
+    """The whole plan, in display order; saving replaces the previous plan."""
+    items: list[SavingPlanItemInput] = Field(max_length=30)
+
+    @model_validator(mode="after")
+    def names_are_unique(self):
+        names = [item.name.casefold() for item in self.items]
+        if len(set(names)) != len(names):
+            raise ValueError("Plan item names must be unique")
+        return self
+
+
+class LedgerReviewInput(Model):
+    # The payday that opens the cycle to review, e.g. 2026-12-25.
+    cycle_start: date
+
+
+class SavingPlanCycleInput(Model):
+    # The payday that opens the cycle, e.g. 2026-12-25.
+    cycle_start: date
 
 
 class LedgerGoalInput(Model):
