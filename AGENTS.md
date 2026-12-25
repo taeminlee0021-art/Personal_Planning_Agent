@@ -2512,3 +2512,25 @@ statements that the responsive frontend is absent. Phase 7 has not been started.
 - Not verified: a real OpenAI call. This PC has no API key, so the request
   format and the quality of the text can only be checked in production.
   Not committed or deployed; waiting for the owner's go-ahead.
+
+### Deployment record (2026-12-25, categories + savings plan + GPT ledger review)
+
+- Owner said "배포하자". Release check: main in sync with origin, secret scan
+  of the diff clean, Worker dry run passed.
+- GitHub main: `cf4acfc` (one commit for categories, the savings plan and the
+  GPT ledger review).
+- Neon before the deploy (read-only): 5 ledger rows, no `category` column, none
+  of the new tables.
+- Render: manual "Deploy latest commit" of `cf4acfc`, live about 14:17 KST.
+  `/health` 200; OpenAPI lists `/api/ledger/reviews`, `/api/ledger/reviews/analyze`
+  and the four `/api/ledger/saving-plan` paths; 401 without the token.
+- Neon after the deploy (read-only): still 5 ledger rows, `category` column
+  added (0 rows with a value), `ledger_reviews`, `saving_plan_checks` and
+  `saving_plan_items` exist with 0 rows. So the startup ALTER and the new
+  tables work on PostgreSQL.
+- Cloudflare Worker: the owner ran the deploy; version
+  `48b0d01d-6ee4-4b55-ae2f-33bab9b33c28`, `APP_INTERNAL_TOKEN` still set, `/`,
+  `/api/health`, `/api/ledger/reviews` and `/api/ledger/saving-plan` answer 302
+  to Cloudflare Access.
+- Still not verified: a real GPT ledger review in production (first click of
+  "GPT로 평가하기" in the live app), and the owner's own check of the new screens.
