@@ -2607,3 +2607,17 @@ statements that the responsive frontend is absent. Phase 7 has not been started.
   banner appeared when yesterday was unanswered and went away after answering;
   no horizontal overflow at 375px.
 - No schema change. Not committed or deployed; waiting for the owner's go-ahead.
+
+### Deployment record (2026-12-25, supplements "기록 완료" and asset prompt guidance)
+
+- Owner said "배포하자". Release check: main in sync with origin, secret scan
+  of the diff clean, Worker dry run passed.
+- GitHub main: `273cbe3`.
+- Render: manual "Deploy latest commit" of `273cbe3`, live about 15:20 KST.
+  `/health` 200; OpenAPI lists `/api/supplements/today/status`; 401 without the
+  token. No schema change, so no database check was needed.
+- Cloudflare Worker: the owner ran the deploy; version
+  `e2cc1606-bb61-4f63-9aeb-cc0a3eabacd7`, `APP_INTERNAL_TOKEN` still set, `/`,
+  `/api/health` and `/api/supplements` answer 302 to Cloudflare Access.
+- Still not verified: the owner's own check in the live app, and a real GPT
+  ledger review in production.
