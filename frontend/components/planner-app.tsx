@@ -1,10 +1,10 @@
 "use client"
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { CalendarDays, HeartHandshake, ListTodo, LoaderCircle, MessageCircleMore, Pill, RotateCcw, Scale, Settings2, Sparkles, Star, SunMedium, Wallet } from "lucide-react"
+import { CalendarDays, HeartHandshake, ListTodo, LoaderCircle, MessageCircleMore, Pill, RotateCcw, Scale, Settings2, Sparkles, Star, SunMedium, ThumbsUp, Wallet } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/lib/api"
-import type { ActionSelection, AgentResponse, BodySettings, DietReview, FixedSchedule, FoodNutrition, MealDraft, MealEntry, PendingAction, Photo, Plan, Preferences, RecurringTask, Task, TodayItem, WeightRecord, WorkoutSession, WorkoutSessionDraft, WorkoutSettings, WorkoutWeek, GratitudeDraft, GratitudeEntry, BucketDraft, BucketItem, LedgerDraft, LedgerEntry, LedgerSettings, LedgerGoal, AssetSnapshot, InjectionState, LedgerReview, SavingPlanState, SupplementState } from "@/lib/types"
+import type { TasteItem, TasteKind, ActionSelection, AgentResponse, BodySettings, DietReview, FixedSchedule, FoodNutrition, MealDraft, MealEntry, PendingAction, Photo, Plan, Preferences, RecurringTask, Task, TodayItem, WeightRecord, WorkoutSession, WorkoutSessionDraft, WorkoutSettings, WorkoutWeek, GratitudeDraft, GratitudeEntry, BucketDraft, BucketItem, LedgerDraft, LedgerEntry, LedgerSettings, LedgerGoal, AssetSnapshot, InjectionState, LedgerReview, SavingPlanState, SupplementState } from "@/lib/types"
 import { dateKey, defaultPreferences, emptyTask, formatDate, weekDays, type View } from "@/components/planner/helpers"
 import { TodayView } from "@/components/planner/today-view"
 import { TasksView } from "@/components/planner/tasks-view"
@@ -16,6 +16,7 @@ import { GratitudeView } from "@/components/planner/gratitude-view"
 import { LedgerView } from "@/components/planner/ledger-view"
 import { BUCKET_YEAR, BucketView } from "@/components/planner/bucket-view"
 import { SupplementView } from "@/components/planner/supplement-view"
+import { TasteView } from "@/components/planner/taste-view"
 import { PhotoSettings } from "@/components/planner/photo-settings"
 import { Polaroid } from "@/components/planner/polaroid"
 import { DdayCard } from "@/components/planner/dday-card"
@@ -37,13 +38,14 @@ const navigation: { id: View; label: string; short?: string; tagline: string; ic
   // Hidden until the backend reports that the ledger's start date has arrived.
   { id: "ledger", label: "가계부", short: "가계", tagline: "돈이 어디로 가는지", icon: Wallet },
   { id: "bucket", label: "버킷리스트", short: "버킷", tagline: `${BUCKET_YEAR}년에 꼭 해보고 싶은 것`, icon: Star },
+  { id: "taste", label: "취향", tagline: "좋아하는 것과 싫어하는 것", icon: ThumbsUp },
   { id: "supplements", label: "영양제", short: "영양", tagline: "먹은 것과 그날의 컨디션", icon: Pill },
   { id: "agent", label: "플래너", tagline: "말로 계획하고 확인 후 적용", icon: MessageCircleMore },
   { id: "settings", label: "설정", tagline: "내 생활에 맞게", icon: Settings2 },
 ]
 
-type RefreshPart = "tasks" | "todayPlans" | "weekPlans" | "schedules" | "preferences" | "actions" | "recurring" | "todayItems" | "weekTodayItems" | "bodySettings" | "weights" | "meals" | "foods" | "dietReview" | "workoutWeek" | "workoutSettings" | "gratitude" | "ledger" | "bucket" | "supplements" | "injections" | "photos"
-const allParts: RefreshPart[] = ["tasks", "todayPlans", "weekPlans", "schedules", "preferences", "actions", "recurring", "todayItems", "weekTodayItems", "bodySettings", "weights", "meals", "foods", "dietReview", "workoutWeek", "workoutSettings", "gratitude", "ledger", "bucket", "supplements", "injections", "photos"]
+type RefreshPart = "tasks" | "todayPlans" | "weekPlans" | "schedules" | "preferences" | "actions" | "recurring" | "todayItems" | "weekTodayItems" | "bodySettings" | "weights" | "meals" | "foods" | "dietReview" | "workoutWeek" | "workoutSettings" | "gratitude" | "ledger" | "bucket" | "taste" | "supplements" | "injections" | "photos"
+const allParts: RefreshPart[] = ["tasks", "todayPlans", "weekPlans", "schedules", "preferences", "actions", "recurring", "todayItems", "weekTodayItems", "bodySettings", "weights", "meals", "foods", "dietReview", "workoutWeek", "workoutSettings", "gratitude", "ledger", "bucket", "taste", "supplements", "injections", "photos"]
 const noInjections: InjectionState = { records: [], interval_days: 14, next_due_date: null, postponed_weeks: 0, upcoming_dates: [] }
 
 function upsertById<T extends { id: number }>(current: T[], saved: T): T[] {
@@ -73,6 +75,7 @@ export function PlannerApp() {
   const [healthTab, setHealthTab] = useState<HealthTab>("workout")
   const [gratitudeEntries, setGratitudeEntries] = useState<GratitudeEntry[]>([])
   const [bucketItems, setBucketItems] = useState<BucketItem[]>([])
+  const [tasteItems, setTasteItems] = useState<TasteItem[]>([])
   const [ledgerEntries, setLedgerEntries] = useState<LedgerEntry[]>([])
   const [ledgerSettings, setLedgerSettings] = useState<LedgerSettings>({ start_date: "2026-12-25", active: false })
   const [assetSnapshots, setAssetSnapshots] = useState<AssetSnapshot[]>([])
@@ -115,6 +118,7 @@ export function PlannerApp() {
         parts.includes("workoutSettings") && api.workoutSettings().then(setWorkoutSettings),
         parts.includes("gratitude") && api.gratitudeEntries().then(setGratitudeEntries),
         parts.includes("bucket") && api.bucketItems().then(setBucketItems).catch(() => undefined),
+        parts.includes("taste") && api.tasteItems().then(setTasteItems).catch(() => undefined),
         // A backend without the ledger yet must not break the rest of the page; the tab simply stays hidden.
         parts.includes("ledger") && Promise.all([api.ledgerSettings().then(setLedgerSettings), api.ledgerEntries().then(setLedgerEntries)]).catch(() => undefined),
         parts.includes("ledger") && api.assetSnapshots().then(setAssetSnapshots).catch(() => undefined),
@@ -412,6 +416,23 @@ export function PlannerApp() {
     try { onTodayItemSaved(await api.setDietTodayStatus(completed)); toast.success(completed ? "오늘 식단 기록을 완료했습니다." : "기록 완료를 취소했습니다.") }
     catch (error) { toast.error(error instanceof Error ? error.message : "상태를 바꾸지 못했습니다.") }
   }
+  // Each returns whether it worked, so the page keeps the typed text when it did not.
+  async function addTaste(kind: TasteKind, content: string) {
+    try { const saved = await api.createTasteItem(kind, content); setTasteItems((current) => [...current, saved]); return true }
+    catch (error) { toast.error(error instanceof Error ? error.message : "저장하지 못했습니다."); return false }
+  }
+  async function saveTaste(item: TasteItem, kind: TasteKind, content: string) {
+    try {
+      const saved = await api.updateTasteItem(item.id, kind, content)
+      setTasteItems((current) => upsertById(current, saved))
+      if (kind !== item.kind) toast.success(kind === "LIKE" ? "좋아하는 것으로 옮겼습니다." : "싫어하는 것으로 옮겼습니다.")
+      return true
+    } catch (error) { toast.error(error instanceof Error ? error.message : "수정하지 못했습니다."); return false }
+  }
+  async function removeTaste(id: number) {
+    try { await api.deleteTasteItem(id); setTasteItems((current) => current.filter((item) => item.id !== id)); toast.success("삭제했습니다.") }
+    catch (error) { toast.error(error instanceof Error ? error.message : "삭제하지 못했습니다.") }
+  }
   async function addBucket(title: string) {
     try { const saved = await api.createBucketItem({ title, year: BUCKET_YEAR, completed: false }); setBucketItems((current) => [...current, saved]); toast.success("버킷리스트에 추가했습니다.") }
     catch (error) { toast.error(error instanceof Error ? error.message : "추가하지 못했습니다."); throw error }
@@ -620,6 +641,7 @@ export function PlannerApp() {
         {view === "gratitude" && <GratitudeView loading={loading} entries={gratitudeEntries} addEntry={addGratitude} editEntry={editGratitude} removeEntry={removeGratitude} />}
         {view === "ledger" && <LedgerView loading={loading} entries={ledgerEntries} todayPrompt={ledgerPrompt} assetPrompt={assetPrompt} focusAsset={assetFocus} onAssetFocused={() => setAssetFocus(false)} addEntry={addLedger} editEntry={editLedger} removeEntry={removeLedger} setTodayDone={setLedgerDone} assets={assetSnapshots} saveAsset={saveAsset} removeAsset={removeAsset} goal={ledgerGoal} saveGoal={saveLedgerGoal} reviews={ledgerReviews} analyzeCycle={analyzeLedger} savingPlan={savingPlan} saveSavingPlan={saveSavingPlan} startSavingCycle={startSavingCycle} setSavingCheck={setSavingCheck} removeSavingCycle={removeSavingCycle} />}
         {view === "supplements" && <SupplementView loading={loading} state={supplements} addSupplement={addSupplement} removeSupplement={removeSupplement} toggleIntake={toggleSupplement} setDizzy={setDizzy} todayPrompt={supplementPrompt} setTodayDone={setSupplementDone} />}
+        {view === "taste" && <TasteView loading={loading} items={tasteItems} addItem={addTaste} saveItem={saveTaste} removeItem={removeTaste} />}
         {view === "bucket" && <BucketView loading={loading} items={bucketItems} addItem={addBucket} saveItem={saveBucket} removeItem={removeBucket} />}
         {view === "agent" && <AgentView loading={loading} message={message} setMessage={setMessage} sending={sending} agentError={agentError} latestResponse={latestResponse} actions={actions} deciding={deciding} sendMessage={sendMessage} decide={decide} />}
         {view === "settings" && <><SettingsView loading={loading} recurringTasks={recurringTasks} preferences={preferences} setPreferences={setPreferences} onRecurringSaved={onRecurringSaved} toggleRecurringTask={toggleRecurringTask} removeRecurringTask={removeRecurringTask} savePreferences={savePreferences} /><PhotoSettings photos={photos} addPhoto={addPhoto} updateCaption={updatePhotoCaption} movePhoto={movePhoto} removePhoto={removePhoto} /></>}

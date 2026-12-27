@@ -7,6 +7,7 @@ from app import database as db
 from app.errors import ConflictError, NotFoundError
 from app.inputs import BodySettingsInput, ManualPlanInput, MealEntryInput, RecurringTaskInput, ScheduleInput, TodayItemInput, WeightRecordInput, WorkoutSessionInput, WorkoutSettingsInput, GratitudeEntryInput, BucketItemInput, SavingPlanInput, SavingPlanCycleInput, SupplementInput, SupplementIntakeInput, SupplementDayInput, LedgerEntryInput, LedgerGoalInput, AssetSnapshotInput, InjectionRecordInput, InjectionShiftInput, PhotoInput, PhotoCaptionInput
 from app.diet import DietAnalysis
+from app.inputs import TasteItemInput
 from app.ledger_review import CATEGORY_LABELS, NECESSITY_LABELS, LedgerAnalysis
 from app.workout import MUSCLE_GROUP_LABELS, WorkoutPlan
 from app.models import Proposal, Task
@@ -46,6 +47,8 @@ def next_pay_cycle_start(start):
     """The payday after ``start``, which must itself be a payday."""
     return (start + timedelta(days=31)).replace(day=LEDGER_PAY_DAY)
 
+
+MAX_TASTE_ITEMS_PER_KIND = 300
 
 # Enough for a month of careful logging; the totals always cover every entry.
 MAX_REVIEW_EXPENSES = 300
@@ -1055,6 +1058,33 @@ class DatabasePlanningService:
         with self.database.transaction(write=True) as repository:
             repository.get(db.bucket_items, identifier)
             repository.delete(db.bucket_items, identifier)
+
+    def list_taste_items(self):
+        with self.database.transaction() as repository:
+            return [json_row(row) for row in repository.list(db.taste_items)]
+
+    def save_taste_item(self, value: TasteItemInput, identifier=None):
+        value = TasteItemInput.model_validate(value.model_dump())
+        now = self.current_time()
+        with self.database.transaction(write=True) as repository:
+            existing = repository.get(db.taste_items, identifier) if identifier is not None else None
+            same_side = [row for row in repository.list(db.taste_items, db.taste_items.c.kind == value.kind)
+                         if row["id"] != identifier]
+            # The same thing may be both liked and disliked, but not written twice on one side.
+            if any(row["content"].casefold() == value.content.casefold() for row in same_side):
+                raise ConflictError("이미 적어 둔 내용입니다.")
+            if len(same_side) >= MAX_TASTE_ITEMS_PER_KIND:
+                raise ConflictError(f"한쪽에 {MAX_TASTE_ITEMS_PER_KIND}개까지 적을 수 있습니다.")
+            values = {"kind": value.kind, "content": value.content,
+                      "created_at": existing["created_at"] if existing else now, "updated_at": now}
+            row = (repository.update(db.taste_items, identifier, values) if existing
+                   else repository.insert(db.taste_items, values))
+            return json_row(row)
+
+    def delete_taste_item(self, identifier):
+        with self.database.transaction(write=True) as repository:
+            repository.get(db.taste_items, identifier)
+            repository.delete(db.taste_items, identifier)
 
     def _supplement_state(self, repository):
         today = self.current_time().date()

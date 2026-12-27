@@ -292,6 +292,16 @@ export interface BucketItem {
   updated_at: string
 }
 
+// Something the owner likes or dislikes; the two lists side by side show their taste.
+export type TasteKind = "LIKE" | "DISLIKE"
+export interface TasteItem {
+  id: number
+  kind: TasteKind
+  content: string
+  created_at: string
+  updated_at: string
+}
+
 export type BucketDraft = Pick<BucketItem, "year" | "title" | "completed">
 
 // RESISTED is a purchase that was wanted but skipped; it only feeds the yearly piggy bank.

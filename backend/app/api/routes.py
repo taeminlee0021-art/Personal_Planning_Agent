@@ -8,12 +8,12 @@ from app.api.schemas import (
     RecurringTaskResponse, ScheduleResponse, ScheduleStatusUpdate, TaskCreate, TaskUpdate, TodayItemResponse,
     TodayItemsReorder, TodayItemUpdate, WeightRecordResponse, WorkoutSessionResponse, WorkoutSettingsResponse, WorkoutWeekResponse, GratitudeEntryResponse, PhotoResponse,
     TodayPromptStatusUpdate, LedgerEntryResponse, LedgerSettingsResponse, LedgerGoalResponse,
-    AssetSnapshotResponse, InjectionStateResponse, BucketItemResponse, SupplementStateResponse,
+    AssetSnapshotResponse, InjectionStateResponse, BucketItemResponse, SupplementStateResponse, TasteItemResponse,
     SavingPlanStateResponse, LedgerReviewResponse,
 )
 from app.actions import ActionResponse, ActionService, ApprovalSelection
 from app.inputs import BodySettingsInput, MealEntryInput, RecurringTaskInput, ScheduleInput, TodayItemInput, WeightRecordInput, WorkoutSessionInput, WorkoutSettingsInput, GratitudeEntryInput, BucketItemInput, SupplementInput, SupplementIntakeInput, SupplementDayInput, LedgerEntryInput, LedgerGoalInput, AssetSnapshotInput, InjectionRecordInput, InjectionShiftInput, PhotoInput, PhotoCaptionInput, PhotosReorderInput
-from app.inputs import LedgerReviewInput, SavingPlanCycleInput, SavingPlanInput
+from app.inputs import LedgerReviewInput, SavingPlanCycleInput, SavingPlanInput, TasteItemInput
 from app.models import Task
 from app.planning import Preferences
 from app.storage_service import DatabasePlanningService
@@ -395,6 +395,28 @@ def set_supplement_intake(identifier: Identifier, value: SupplementIntakeInput, 
 def delete_supplement(identifier: Identifier, service: Service):
     """Removes it from the list; one with intake history is archived, not erased."""
     return service.delete_supplement(identifier)
+
+
+@router.get("/tastes", response_model=list[TasteItemResponse], tags=["Tastes"])
+def taste_items(service: Service):
+    """Everything written down as liked or disliked, oldest first."""
+    return service.list_taste_items()
+
+
+@router.post("/tastes", response_model=TasteItemResponse, status_code=201, tags=["Tastes"])
+def create_taste_item(value: TasteItemInput, service: Service):
+    return service.save_taste_item(value)
+
+
+@router.put("/tastes/{identifier}", response_model=TasteItemResponse, tags=["Tastes"])
+def update_taste_item(identifier: Identifier, value: TasteItemInput, service: Service):
+    """Reword an item or move it to the other side."""
+    return service.save_taste_item(value, identifier)
+
+
+@router.delete("/tastes/{identifier}", status_code=204, tags=["Tastes"])
+def delete_taste_item(identifier: Identifier, service: Service):
+    service.delete_taste_item(identifier)
 
 
 @router.get("/bucket-list", response_model=list[BucketItemResponse], tags=["Bucket list"])

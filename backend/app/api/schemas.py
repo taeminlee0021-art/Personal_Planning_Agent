@@ -180,6 +180,14 @@ class BucketItemResponse(BucketItemInput):
     updated_at: AwareDatetime
 
 
+class TasteItemResponse(Model):
+    id: int
+    kind: Literal["LIKE", "DISLIKE"]
+    content: str
+    created_at: AwareDatetime
+    updated_at: AwareDatetime
+
+
 class SupplementResponse(Model):
     id: int
     name: str

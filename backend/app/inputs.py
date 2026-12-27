@@ -77,6 +77,12 @@ class BucketItemInput(Model):
     completed: bool = Field(default=False, strict=True)
 
 
+class TasteItemInput(Model):
+    # LIKE = something the owner likes, DISLIKE = something they dislike.
+    kind: Literal["LIKE", "DISLIKE"]
+    content: str = Field(min_length=1, max_length=200)
+
+
 class SupplementInput(Model):
     name: str = Field(min_length=1, max_length=60)
 

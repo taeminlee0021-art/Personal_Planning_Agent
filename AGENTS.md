@@ -2621,3 +2621,37 @@ statements that the responsive frontend is absent. Phase 7 has not been started.
   `/api/health` and `/api/supplements` answer 302 to Cloudflare Access.
 - Still not verified: the owner's own check in the live app, and a real GPT
   ledger review in production.
+
+## 2026-12-26 - Local draft: likes and dislikes ("취향" menu)
+
+Owner request (with a screenshot of a short video): write down what they like
+and what they dislike in two separate lists, to see their own taste. An earlier
+proposal the same day to regroup the menus was cancelled by the owner ("맘에
+안들어 그냥 취소할게"), so this is one more top-level menu, not a regrouping.
+
+- Table `taste_items` (`kind` LIKE/DISLIKE, `content` up to 200 chars). Created
+  by `metadata.create_all`; no hand-written migration.
+- API: `GET/POST /api/tastes`, `PUT/DELETE /api/tastes/{id}`. PUT may change the
+  side. The same text (case-insensitive) twice on one side is 409; the same
+  text on both sides is allowed. 300 items per side.
+- Frontend: `components/planner/taste-view.tsx`, menu entry "취향" between
+  버킷리스트 and 영양제. Two cards side by side on wide screens, stacked on
+  narrow ones. No LLM call.
+- Checks: 290 backend tests pass (`tests/test_tastes.py` adds 4); tsc, ESLint
+  and the vinext build exit 0. Preview: add, duplicate refused with the typed
+  text kept, move to the other side, edit, delete; no overflow at 375px.
+- The mobile bottom bar now holds 10 items (about 37px each at 375px).
+- Not committed, not deployed.
+
+## 2026-12-27 - Local draft: the meal form remembers the last meal type
+
+Owner request: "구분을 마지막 사용한 데이터를 저장하고 있도록 수정". The meal
+form reset 구분 to 아침 after every save.
+
+- `frontend/components/planner/weight-view.tsx`: the meal type picked or saved
+  last is kept in `localStorage` (`planner.lastMealType`) and used when the form
+  resets and on later visits. It is per browser, not synced between devices;
+  with storage blocked the form starts on 아침 as before. No backend change.
+- Checks: tsc, ESLint and the vinext build exit 0. Preview: saved a 저녁 meal,
+  the form stayed on 저녁 after the save and after a reload.
+- Not committed, not deployed (same working tree as the 취향 menu above).

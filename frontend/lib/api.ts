@@ -1,4 +1,4 @@
-import type { LedgerReview, SavingPlanState, SupplementState, ActionSelection, AgentResponse, BodySettings, DietReview, FixedSchedule, FoodNutrition, MealDraft, MealEntry, PendingAction, Photo, PhotoDraft, Plan, Preferences, RecurringTask, RecurringTaskDraft, ScheduleDraft, Task, TaskDraft, TodayItem, WeightRecord, WorkoutSession, WorkoutSessionDraft, WorkoutSettings, WorkoutWeek, GratitudeEntry, GratitudeDraft, BucketDraft, BucketItem, LedgerDraft, LedgerEntry, LedgerSettings, LedgerGoal, AssetSnapshot, InjectionState } from "@/lib/types"
+import type { LedgerReview, SavingPlanState, TasteItem, TasteKind, SupplementState, ActionSelection, AgentResponse, BodySettings, DietReview, FixedSchedule, FoodNutrition, MealDraft, MealEntry, PendingAction, Photo, PhotoDraft, Plan, Preferences, RecurringTask, RecurringTaskDraft, ScheduleDraft, Task, TaskDraft, TodayItem, WeightRecord, WorkoutSession, WorkoutSessionDraft, WorkoutSettings, WorkoutWeek, GratitudeEntry, GratitudeDraft, BucketDraft, BucketItem, LedgerDraft, LedgerEntry, LedgerSettings, LedgerGoal, AssetSnapshot, InjectionState } from "@/lib/types"
 
 export class ApiError extends Error {
   constructor(message: string, public status: number) {
@@ -66,6 +66,10 @@ export const api = {
   setSupplementIntake: (id: number, record_date: string, taken: boolean) => request<SupplementState>(`/supplements/${id}/intake`, { method: "PUT", body: JSON.stringify({ record_date, taken }) }),
   setSupplementTodayStatus: (completed: boolean) => request<TodayItem>("/supplements/today/status", { method: "PUT", body: JSON.stringify({ completed }) }),
   setSupplementDay: (record_date: string, dizzy: boolean | null) => request<SupplementState>("/supplements/day", { method: "PUT", body: JSON.stringify({ record_date, dizzy }) }),
+  tasteItems: () => request<TasteItem[]>("/tastes"),
+  createTasteItem: (kind: TasteKind, content: string) => request<TasteItem>("/tastes", { method: "POST", body: JSON.stringify({ kind, content }) }),
+  updateTasteItem: (id: number, kind: TasteKind, content: string) => request<TasteItem>(`/tastes/${id}`, { method: "PUT", body: JSON.stringify({ kind, content }) }),
+  deleteTasteItem: (id: number) => request<void>(`/tastes/${id}`, { method: "DELETE" }),
   bucketItems: () => request<BucketItem[]>("/bucket-list"),
   createBucketItem: (value: BucketDraft) => request<BucketItem>("/bucket-list", { method: "POST", body: JSON.stringify(value) }),
   updateBucketItem: (id: number, value: BucketDraft) => request<BucketItem>(`/bucket-list/${id}`, { method: "PUT", body: JSON.stringify(value) }),

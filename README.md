@@ -422,6 +422,10 @@ Phase 5 승인 → Phase 6 반응형 웹 → **Phase 7 배포 준비**.
 절제 기록을 추가하면 동전이 떨어지고 숫자와 저금통이 차오르며, 목표를 처음 넘기는 순간
 색종이가 터집니다. 움직임 줄이기 설정을 켠 기기에서는 효과 없이 숫자만 바뀝니다.
 
+`취향` 메뉴에는 좋아하는 것과 싫어하는 것을 나눠 적습니다. 두 목록이 나란히 보여서 적을수록
+내 취향이 드러납니다. 항목은 수정, 삭제하거나 반대쪽으로 옮길 수 있고, 같은 쪽에 같은 내용을
+두 번 적을 수는 없습니다.
+
 `버킷리스트` 메뉴에는 2027년에 해 보고 싶은 것을 적습니다. 항목을 체크하면 그날이 달성일로
 남고 `이룬 것` 목록으로 옮겨지며, 위쪽에 `달성 수 / 전체 수`와 달성률이 표시됩니다. 제목을
 나중에 고쳐도 달성일은 유지됩니다. 플래너(AI 대화) 메뉴와 그쪽으로 가는 버튼은 지금은 쓰지
@@ -470,6 +474,8 @@ Phase 5 승인 → Phase 6 반응형 웹 → **Phase 7 배포 준비**.
 | PUT | /api/supplements/{id}/intake | 먹은 것 체크·해제 (`{"taken": true, "record_date"}`, 날짜 생략 시 오늘) |
 | PUT | /api/supplements/day | 지난 날 어지러웠는지 답하기·지우기 (`{"dizzy": true/false/null, "record_date"}`, 날짜 생략 시 어제, 오늘은 답할 수 없음) |
 | PUT | /api/supplements/today/status | 오늘 `영양제 기록` 완료·취소 (`{"completed": true}`) |
+| GET / POST | /api/tastes | 취향 목록 / 추가(`{"kind": "LIKE" 또는 "DISLIKE", "content"}`) |
+| PUT / DELETE | /api/tastes/{id} | 내용 수정·반대쪽으로 옮기기 / 삭제 |
 | GET / POST | /api/bucket-list | 버킷리스트 목록 / 추가(`{"title", "year"=2027, "completed"}`) |
 | PUT / DELETE | /api/bucket-list/{id} | 항목 수정·달성 처리 / 삭제 |
 | GET | /api/ledger/settings | 시작일과 현재 활성 여부 |

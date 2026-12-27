@@ -266,6 +266,18 @@ bucket_items = Table(
     sqlite_autoincrement=True,
 )
 
+# Things the owner likes and dislikes, written down side by side to see their own taste.
+taste_items = Table(
+    "taste_items", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("kind", String(8), nullable=False, index=True),
+    Column("content", String(200), nullable=False),
+    Column("created_at", UTCDateTime(), nullable=False),
+    Column("updated_at", UTCDateTime(), nullable=False),
+    CheckConstraint("kind IN ('LIKE', 'DISLIKE')"),
+    sqlite_autoincrement=True,
+)
+
 # Supplements the owner takes, kept to find which one brings on dizziness.
 # Removing one that already has intake history only archives it (archived_on).
 supplements = Table(

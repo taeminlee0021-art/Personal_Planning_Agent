@@ -20,7 +20,16 @@ const chartConfig = { weight: { label: "몸무게", color: "#E85D8E" } } satisfi
 const dayStamp = (day: string) => Date.parse(`${day}T00:00:00Z`)
 const shortDay = (stamp: number) => formatDate(new Date(stamp).toISOString(), { month: "numeric", day: "numeric" })
 const mealLabels: Record<MealType, string> = { BREAKFAST: "아침", LUNCH: "점심", DINNER: "저녁", SNACK: "간식" }
-const emptyMeal = (): MealDraft => ({ eaten_on: dateKey(new Date()), meal_type: "BREAKFAST", food_name: "", calories_kcal: null, protein_g: null })
+// The meal type picked last is kept in this browser, so the form reopens on it after saving and on later visits.
+const MEAL_TYPE_KEY = "planner.lastMealType"
+const isMealType = (value: unknown): value is MealType => value === "BREAKFAST" || value === "LUNCH" || value === "DINNER" || value === "SNACK"
+function lastMealType(): MealType {
+  try { const stored = window.localStorage.getItem(MEAL_TYPE_KEY); return isMealType(stored) ? stored : "BREAKFAST" } catch { return "BREAKFAST" }
+}
+function rememberMealType(value: MealType) {
+  try { window.localStorage.setItem(MEAL_TYPE_KEY, value) } catch { /* storage blocked: the form simply starts on breakfast next time */ }
+}
+const emptyMeal = (meal_type: MealType = lastMealType()): MealDraft => ({ eaten_on: dateKey(new Date()), meal_type, food_name: "", calories_kcal: null, protein_g: null })
 
 function bmiLabel(value: number) {
   if (value < 18.5) return "저체중"
@@ -71,7 +80,7 @@ export function WeightView({ loading, tab, onTabChange, settings, records, meals
   const [height, setHeight] = useState(String(settings.height_cm))
   const [proteinTarget, setProteinTarget] = useState(String(settings.daily_protein_target_g))
   const [calorieTarget, setCalorieTarget] = useState(String(settings.daily_calorie_target_kcal))
-  const [meal, setMeal] = useState<MealDraft>(emptyMeal)
+  const [meal, setMeal] = useState<MealDraft>(() => emptyMeal())
   const [saving, setSaving] = useState(false)
   const [analyzing, setAnalyzing] = useState(false)
   const [settling, setSettling] = useState(false)
@@ -144,7 +153,7 @@ export function WeightView({ loading, tab, onTabChange, settings, records, meals
   async function submitMeal(event: FormEvent) {
     event.preventDefault(); if (!meal.food_name.trim()) return
     setSaving(true)
-    try { await saveMeal({ ...meal, food_name: meal.food_name.trim() }); setMeal(emptyMeal()) } finally { setSaving(false) }
+    try { await saveMeal({ ...meal, food_name: meal.food_name.trim() }); rememberMealType(meal.meal_type); setMeal(emptyMeal(meal.meal_type)) } finally { setSaving(false) }
   }
 
   async function updateTargets() {
@@ -189,7 +198,7 @@ export function WeightView({ loading, tab, onTabChange, settings, records, meals
           <div className="grid h-fit gap-5">
           <form onSubmit={submitMeal} className="rounded-[1.3rem] border bg-white p-5 sm:p-6">
             <h3 className="flex items-center gap-2 font-bold text-[#2F3660]"><Utensils className="size-5 text-[#E85D8E]" />먹은 음식 입력</h3>
-            <div className="mt-5 grid grid-cols-2 gap-3"><label className="grid gap-1.5 text-sm font-medium">날짜<Input required type="date" value={meal.eaten_on} onChange={(e) => setMeal({ ...meal, eaten_on: e.target.value })} /></label><label className="grid gap-1.5 text-sm font-medium">구분<select value={meal.meal_type} onChange={(e) => setMeal({ ...meal, meal_type: e.target.value as MealType })} className="h-9 rounded-md border bg-transparent px-3 text-sm">{Object.entries(mealLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label></div>
+            <div className="mt-5 grid grid-cols-2 gap-3"><label className="grid gap-1.5 text-sm font-medium">날짜<Input required type="date" value={meal.eaten_on} onChange={(e) => setMeal({ ...meal, eaten_on: e.target.value })} /></label><label className="grid gap-1.5 text-sm font-medium">구분<select value={meal.meal_type} onChange={(e) => { const picked = e.target.value as MealType; rememberMealType(picked); setMeal({ ...meal, meal_type: picked }) }} className="h-9 rounded-md border bg-transparent px-3 text-sm">{Object.entries(mealLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label></div>
             <label className="mt-4 grid gap-1.5 text-sm font-medium">음식과 양<Input required list="known-foods" maxLength={200} placeholder="예: 닭가슴살 200g" value={meal.food_name} onChange={(e) => changeFood(e.target.value)} /></label><datalist id="known-foods">{foods.map((food) => <option key={food.id} value={food.display_name} />)}</datalist>
             {matchFood(meal.food_name) && <p className="mt-2 text-xs font-medium text-[#E85D8E]">저장된 영양정보를 자동으로 불러왔습니다.</p>}
             <div className="mt-4 grid grid-cols-2 gap-3"><label className="grid gap-1.5 text-sm font-medium">칼로리 (선택)<Input type="number" min={0} max={5000} step="0.1" inputMode="decimal" placeholder="모르면 비워두기" value={meal.calories_kcal ?? ""} onChange={(e) => setMeal({ ...meal, calories_kcal: e.target.value === "" ? null : Number(e.target.value) })} /></label><label className="grid gap-1.5 text-sm font-medium">단백질 g (선택)<Input type="number" min={0} max={500} step="0.1" inputMode="decimal" placeholder="모르면 비워두기" value={meal.protein_g ?? ""} onChange={(e) => setMeal({ ...meal, protein_g: e.target.value === "" ? null : Number(e.target.value) })} /></label></div>
