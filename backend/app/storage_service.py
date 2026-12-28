@@ -1272,6 +1272,10 @@ class DatabasePlanningService:
         by_necessity = {label: 0 for label in NECESSITY_LABELS.values()}
         categories = {}
         for row in entries:
+            # A card payment for purchases made before the ledger began is not this cycle's
+            # spending, so it stays out of the statistics and of what the review is shown.
+            if row["entry_type"] == "CARD_BILL":
+                continue
             totals[row["entry_type"].lower()] += row["amount"]
             if row["entry_type"] != "EXPENSE":
                 continue

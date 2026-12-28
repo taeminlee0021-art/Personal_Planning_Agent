@@ -305,7 +305,9 @@ export interface TasteItem {
 export type BucketDraft = Pick<BucketItem, "year" | "title" | "completed">
 
 // RESISTED is a purchase that was wanted but skipped; it only feeds the yearly piggy bank.
-export type LedgerEntryType = "EXPENSE" | "INCOME" | "SAVING" | "RESISTED"
+// CARD_BILL is a card payment for purchases never entered as expenses (made before the ledger began):
+// it lowers the money left but stays out of the spending statistics and the review.
+export type LedgerEntryType = "EXPENSE" | "INCOME" | "SAVING" | "RESISTED" | "CARD_BILL"
 export type LedgerNecessity = "ESSENTIAL" | "FLEXIBLE" | "AVOIDABLE"
 export type LedgerCategory = "FOOD" | "TRANSPORT" | "HOBBY" | "SOCIAL" | "ETC"
 

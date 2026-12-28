@@ -373,6 +373,8 @@ def test_older_type_check_is_widened_and_keeps_rows(tmp_path):
         skipped = service.save_ledger_entry(LedgerEntryInput(entry_type="RESISTED", place="새 운동화", amount=129_000))
         # Ids are never reused, even for the row deleted before the rebuild.
         assert skipped["id"] == removed["id"] + 1
+        bill = service.save_ledger_entry(LedgerEntryInput(entry_type="CARD_BILL", place="11월 카드값", amount=800_000))
+        assert bill["id"] == skipped["id"] + 1
         with reopened.engine.connect() as check:
             names = {row[1] for row in check.exec_driver_sql("PRAGMA index_list('ledger_entries')")}
             tables = {row[0] for row in check.exec_driver_sql("SELECT name FROM sqlite_master WHERE type = 'table'")}
@@ -382,7 +384,7 @@ def test_older_type_check_is_widened_and_keeps_rows(tmp_path):
 
     again = db.Database(path)  # a second start finds nothing left to migrate
     try:
-        assert len(DatabasePlanningService(again, now=NOW).list_ledger_entries()) == 3
+        assert len(DatabasePlanningService(again, now=NOW).list_ledger_entries()) == 4
     finally:
         again.close()
 
@@ -419,10 +421,38 @@ def test_postgresql_type_check_is_replaced_by_name(monkeypatch):
     assert statements == [
         'ALTER TABLE ledger_entries DROP CONSTRAINT "ledger_entries_entry_type_check"',
         "ALTER TABLE ledger_entries ADD CONSTRAINT ck_ledger_entries_entry_type "
-        "CHECK (entry_type IN ('EXPENSE', 'INCOME', 'SAVING', 'RESISTED'))"]
+        "CHECK (entry_type IN ('EXPENSE', 'INCOME', 'SAVING', 'RESISTED', 'CARD_BILL'))"]
 
-    statements.clear()  # already widened: nothing to do
+    statements.clear()  # the 2026-12-13 check knows RESISTED but not CARD_BILL: replaced again
     reflected[0] = {"name": "ck_ledger_entries_entry_type", "sqltext":
                     "entry_type::text = ANY (ARRAY['EXPENSE', 'INCOME', 'SAVING', 'RESISTED']::text[])"}
     database._migrate_ledger_entry_types()
+    assert statements == [
+        'ALTER TABLE ledger_entries DROP CONSTRAINT "ck_ledger_entries_entry_type"',
+        "ALTER TABLE ledger_entries ADD CONSTRAINT ck_ledger_entries_entry_type "
+        "CHECK (entry_type IN ('EXPENSE', 'INCOME', 'SAVING', 'RESISTED', 'CARD_BILL'))"]
+
+    statements.clear()  # already widened: nothing to do
+    reflected[0] = {"name": "ck_ledger_entries_entry_type", "sqltext":
+                    "entry_type::text = ANY (ARRAY['EXPENSE', 'INCOME', 'SAVING', 'RESISTED', 'CARD_BILL']::text[])"}
+    database._migrate_ledger_entry_types()
     assert statements == []
+
+
+def test_card_bill_is_stored_without_a_necessity_or_category(tmp_path):
+    database = db.Database(tmp_path / "ledger-card.db")
+    try:
+        service = DatabasePlanningService(database, now=NOW)
+        bill = service.save_ledger_entry(LedgerEntryInput(
+            entry_type="CARD_BILL", place="  11월 사용분 카드값  ", amount=850_000))
+        assert (bill["entry_type"], bill["place"], bill["amount"], bill["necessity"], bill["category"]) == (
+            "CARD_BILL", "11월 사용분 카드값", 850_000, None, None)
+        # It can be turned into an ordinary expense later, and back.
+        expense = service.save_ledger_entry(LedgerEntryInput(
+            entry_type="EXPENSE", place="카드값", amount=850_000, necessity="ESSENTIAL", category="ETC"), bill["id"])
+        assert (expense["id"], expense["entry_type"]) == (bill["id"], "EXPENSE")
+    finally:
+        database.close()
+    for extra in ({"necessity": "ESSENTIAL"}, {"category": "ETC"}):
+        with pytest.raises(ValidationError):
+            LedgerEntryInput(entry_type="CARD_BILL", place="카드값", amount=100, **extra)

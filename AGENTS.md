@@ -2655,3 +2655,28 @@ form reset 구분 to 아침 after every save.
 - Checks: tsc, ESLint and the vinext build exit 0. Preview: saved a 저녁 meal,
   the form stayed on 저녁 after the save and after a reload.
 - Not committed, not deployed (same working tree as the 취향 menu above).
+
+## 2026-12-28 - Local draft: "전월 카드값" entry type, necessity drill-down
+
+Owner: last month's credit card payment made "남은 돈" disagree with the bank
+account. After advice, the owner asked for an entry that lowers the money left
+without counting as spending, and (corrected mid-task from the category
+section) for the necessity levels to open the expenses behind them.
+
+- New ledger `entry_type` `CARD_BILL` ("전월 카드값"): a card payment for
+  purchases never entered as expenses. No necessity or category.
+  `balance = income - expense - saving - card_bill`. It is skipped by
+  `_cycle_stats`, so it is not in the review payload, and by the charts.
+- Migration: `_migrate_ledger_entry_types` now replaces any type CHECK that
+  lacks `CARD_BILL` (SQLite table rebuild, PostgreSQL drop and add by name).
+  Production has the 2026-12-13 check, so the next start replaces it once.
+- Frontend: fifth choice "카드값" in the entry form with an explanation, a
+  "전월 카드값 n건" row under the four tiles, and the formula line names it.
+  Each row of "지출은 얼마나 꼭 필요했나요" is a button that lists its
+  expenses (largest first) with date and category.
+- Checks: 292 backend tests pass; tsc, ESLint and the vinext build exit 0.
+  Preview: the older SQLite check was widened on restart; a 100,000 card bill
+  lowered the balance by 100,000 while the expense total and the level shares
+  stayed the same; opening "안 써도 됐음" listed its two expenses.
+- Not committed, not deployed. Still pending from 2026-12-27: the owner has not
+  run the Worker deploy for `55989a8` (취향 menu, last meal type).

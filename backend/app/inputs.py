@@ -102,7 +102,7 @@ class SupplementDayInput(Model):
 
 class LedgerEntryInput(Model):
     entry_date: date | None = None
-    entry_type: Literal["EXPENSE", "INCOME", "SAVING", "RESISTED"]
+    entry_type: Literal["EXPENSE", "INCOME", "SAVING", "RESISTED", "CARD_BILL"]
     place: str = Field(min_length=1, max_length=120)
     amount: int = Field(gt=0, le=1_000_000_000, strict=True)
     necessity: Literal["ESSENTIAL", "FLEXIBLE", "AVOIDABLE"] | None = None

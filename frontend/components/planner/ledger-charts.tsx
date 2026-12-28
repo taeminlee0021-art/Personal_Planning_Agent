@@ -19,7 +19,7 @@ const flowConfig = {
   saving: { label: "저축·투자", color: "#7CC79A" },
 } satisfies ChartConfig
 // Skipped purchases moved no money, so they stay out of the flow chart.
-const flowKey = { INCOME: "income", EXPENSE: "expense", SAVING: "saving", RESISTED: null } as const
+const flowKey = { INCOME: "income", EXPENSE: "expense", SAVING: "saving", RESISTED: null, CARD_BILL: null } as const
 // Stacked from the bottom in this order; the keys also sort the legend the same way.
 const levelConfig = {
   level1: { label: necessityMeta.ESSENTIAL.label, color: necessityMeta.ESSENTIAL.color },

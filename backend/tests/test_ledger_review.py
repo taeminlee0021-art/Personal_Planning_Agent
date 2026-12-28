@@ -179,3 +179,23 @@ def test_ledger_review_without_an_openai_key_reports_unavailable(tmp_path, monke
         response = client.post("/api/ledger/reviews/analyze", json={"cycle_start": "2026-12-25"})
         assert response.status_code == 503 and response.json()["error"]["code"]
         assert client.get("/api/ledger/reviews").json() == []
+
+
+def test_card_bill_stays_out_of_the_review_payload(database):
+    service = DatabasePlanningService(database, now=NOW)
+    service.save_ledger_entry(LedgerEntryInput(entry_date=CYCLE, entry_type="INCOME", place="월급", amount=3_000_000))
+    spend(service, CYCLE, "점심", 9_000, "ESSENTIAL", "FOOD")
+    before = service.ledger_review_payload(CYCLE)
+    service.save_ledger_entry(LedgerEntryInput(
+        entry_date=CYCLE, entry_type="CARD_BILL", place="11월 사용분 카드값", amount=850_000))
+    after = service.ledger_review_payload(CYCLE)
+    assert after == before
+    assert after["totals"] == {"income": 3_000_000, "expense": 9_000, "saving": 0, "resisted": 0}
+    assert "카드값" not in str(after)
+
+    # A cycle that holds only the card payment still has nothing to review.
+    empty = DatabasePlanningService(database, now=datetime(2027, 1, 26, 9, 0, tzinfo=KST))
+    empty.save_ledger_entry(LedgerEntryInput(
+        entry_date=date(2027, 1, 25), entry_type="CARD_BILL", place="12월 카드값", amount=10_000))
+    with pytest.raises(ConflictError, match="지출이 없습니다"):
+        empty.ledger_review_payload(date(2027, 1, 25))

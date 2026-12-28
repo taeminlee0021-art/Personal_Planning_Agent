@@ -331,7 +331,10 @@ ledger_entries = Table(
     # SAVING is money set aside (savings or investments): neither spent nor earned.
     # RESISTED is a purchase the owner wanted but skipped; it feeds the yearly
     # piggy bank and never counts as income, spending or savings.
-    CheckConstraint("entry_type IN ('EXPENSE', 'INCOME', 'SAVING', 'RESISTED')",
+    # CARD_BILL is a credit card payment for purchases that were never entered as
+    # expenses (made before the ledger began): it lowers the money left, but is
+    # kept out of the spending statistics and the review.
+    CheckConstraint("entry_type IN ('EXPENSE', 'INCOME', 'SAVING', 'RESISTED', 'CARD_BILL')",
                     name="ck_ledger_entries_entry_type"),
     CheckConstraint("amount > 0 AND amount <= 1000000000"),
     CheckConstraint("necessity IS NULL OR necessity IN ('ESSENTIAL', 'FLEXIBLE', 'AVOIDABLE')"),
@@ -688,13 +691,13 @@ class Database:
                     "ck_recurring_tasks_cadence CHECK (cadence IN ('DAILY', 'WEEKLY', 'MONTHLY'))")
 
     def _migrate_ledger_entry_types(self):
-        """Widen an older ledger_entries type CHECK so it accepts RESISTED."""
+        """Widen an older ledger_entries type CHECK so it accepts every current type."""
         inspector = inspect(self.engine)
         if "ledger_entries" not in inspector.get_table_names():
             return
         checks = inspector.get_check_constraints("ledger_entries")
         old_checks = [check for check in checks if "entry_type" in (check["sqltext"] or "").lower()
-                      and "RESISTED" not in (check["sqltext"] or "").upper()]
+                      and "CARD_BILL" not in (check["sqltext"] or "").upper()]
         if not old_checks:
             return
         if self.is_sqlite:
@@ -738,7 +741,7 @@ class Database:
                     )
                 connection.exec_driver_sql(
                     "ALTER TABLE ledger_entries ADD CONSTRAINT ck_ledger_entries_entry_type "
-                    "CHECK (entry_type IN ('EXPENSE', 'INCOME', 'SAVING', 'RESISTED'))")
+                    "CHECK (entry_type IN ('EXPENSE', 'INCOME', 'SAVING', 'RESISTED', 'CARD_BILL'))")
 
     @contextmanager
     def transaction(self, *, write=False):

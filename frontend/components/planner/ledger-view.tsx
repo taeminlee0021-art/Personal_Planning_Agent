@@ -1,7 +1,7 @@
 "use client"
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react"
-import { ChartLine, Check, ChevronLeft, ChevronRight, Landmark, LoaderCircle, Pencil, PiggyBank, Plane, Plus, Save, Sparkles, Trash2, Undo2, Wallet, X } from "lucide-react"
+import { ChartLine, Check, ChevronDown, ChevronLeft, ChevronRight, Landmark, LoaderCircle, Pencil, PiggyBank, Plane, Plus, Save, Sparkles, Trash2, Undo2, Wallet, X } from "lucide-react"
 import type { AssetSnapshot, LedgerCategory, LedgerDraft, LedgerEntry, LedgerEntryType, LedgerGoal, LedgerNecessity, LedgerReview, SavingPlanState, TodayItem } from "@/lib/types"
 import { dateKey } from "@/components/planner/helpers"
 import { LedgerCharts } from "@/components/planner/ledger-charts"
@@ -17,7 +17,7 @@ import { Input } from "@/components/ui/input"
 const MAX_AMOUNT = 1_000_000_000
 const MAX_ASSET = 1_000_000_000_000
 
-const typeOrder: LedgerEntryType[] = ["EXPENSE", "INCOME", "SAVING", "RESISTED"]
+const typeOrder: LedgerEntryType[] = ["EXPENSE", "INCOME", "SAVING", "RESISTED", "CARD_BILL"]
 // "sign" is what the amount shows in the list; savings are set aside rather than spent, so they carry none.
 const typeMeta: Record<LedgerEntryType, { label: string; short: string; placeLabel: string; amountLabel: string; placeholder: string; chip: string; amount: string; sign: string }> = {
   EXPENSE: { label: "지출", short: "지출", placeLabel: "사용처", amountLabel: "금액", placeholder: "예: 점심 식사, 편의점, 택시", chip: "bg-[#F3EFF7] text-[#5A6185]", amount: "text-[#2B3561]", sign: "-" },
@@ -25,6 +25,9 @@ const typeMeta: Record<LedgerEntryType, { label: string; short: string; placeLab
   SAVING: { label: "저축·투자", short: "저축", placeLabel: "넣은 곳", amountLabel: "금액", placeholder: "예: 적금, 주식, 연금저축", chip: "bg-[#DDF3E4] text-[#2F7A4F]", amount: "text-[#2F7A4F]", sign: "" },
   // A purchase that was wanted but skipped: no money moved, so it is kept out of every total except the piggy bank.
   RESISTED: { label: "절제", short: "절제", placeLabel: "사고 싶었던 것", amountLabel: "참은 금액", placeholder: "예: 배달 야식, 새 운동화, 택시", chip: "bg-[#FFF1CC] text-[#8A6A12]", amount: "text-[#B7791F]", sign: "" },
+  // A card payment for purchases that were never entered here: it leaves the account, so it lowers the money left,
+  // but it is not this cycle's spending and stays out of the statistics, the charts and the review.
+  CARD_BILL: { label: "전월 카드값", short: "카드값", placeLabel: "어떤 카드값인가요", amountLabel: "결제 금액", placeholder: "예: 11월 사용분 카드 결제", chip: "bg-[#E9E4F8] text-[#5B4DB0]", amount: "text-[#5B4DB0]", sign: "-" },
 }
 
 const sumOf = (items: LedgerEntry[], type: LedgerEntryType) => items.reduce((sum, entry) => entry.entry_type === type ? sum + entry.amount : sum, 0)
@@ -74,6 +77,8 @@ export function LedgerView({ loading, entries, assets, goal, todayPrompt, assetP
   const [offset, setOffset] = useState(0)
   const [showCharts, setShowCharts] = useState(false)
   const [burst, setBurst] = useState<PiggyBurst | null>(null)
+  // The necessity level whose expenses are listed under "지출은 얼마나 꼭 필요했나요".
+  const [openLevel, setOpenLevel] = useState<LedgerNecessity | null>(null)
 
   const amount = Number(amountDigits || 0)
   const canSave = place.trim().length > 0 && amount > 0 && amount <= MAX_AMOUNT && (entryType !== "EXPENSE" || (necessity !== null && category !== null))
@@ -96,7 +101,14 @@ export function LedgerView({ loading, entries, assets, goal, todayPrompt, assetP
   const summary = useMemo(() => {
     const byLevel: Record<LedgerNecessity, number> = { ESSENTIAL: 0, FLEXIBLE: 0, AVOIDABLE: 0 }
     for (const entry of period) if (entry.entry_type === "EXPENSE" && entry.necessity) byLevel[entry.necessity] += entry.amount
-    return { income: sumOf(period, "INCOME"), expense: sumOf(period, "EXPENSE"), saving: sumOf(period, "SAVING"), resisted: sumOf(period, "RESISTED"), resistedCount: period.filter((entry) => entry.entry_type === "RESISTED").length, byLevel, reducible: byLevel.FLEXIBLE + byLevel.AVOIDABLE }
+    return { income: sumOf(period, "INCOME"), expense: sumOf(period, "EXPENSE"), saving: sumOf(period, "SAVING"), resisted: sumOf(period, "RESISTED"), resistedCount: period.filter((entry) => entry.entry_type === "RESISTED").length, cardBill: sumOf(period, "CARD_BILL"), cardBillCount: period.filter((entry) => entry.entry_type === "CARD_BILL").length, byLevel, reducible: byLevel.FLEXIBLE + byLevel.AVOIDABLE }
+  }, [period])
+  // The expenses behind each necessity level, largest first, shown when that level is opened.
+  const levelEntries = useMemo(() => {
+    const groups: Record<LedgerNecessity, LedgerEntry[]> = { ESSENTIAL: [], FLEXIBLE: [], AVOIDABLE: [] }
+    for (const entry of period) if (entry.entry_type === "EXPENSE" && entry.necessity) groups[entry.necessity].push(entry)
+    for (const level of necessityOrder) groups[level].sort((left, right) => right.amount - left.amount || right.entry_date.localeCompare(left.entry_date) || right.id - left.id)
+    return groups
   }, [period])
   // Each category's spending split by how necessary it was; expenses saved before categories existed are grouped apart.
   const byCategory = useMemo(() => {
@@ -129,8 +141,8 @@ export function LedgerView({ loading, entries, assets, goal, todayPrompt, assetP
     .filter(({ type, total }) => total > 0 || type === always)
     .map(({ type, total }) => `${typeMeta[type].short} ${won(total)}`).join(" · ")
   const share = (value: number) => summary.expense ? Math.round(value / summary.expense * 100) : 0
-  // Money still on hand: what came in, minus what was spent and what was set aside.
-  const balance = summary.income - summary.expense - summary.saving
+  // Money still on hand: what came in, minus what was spent, what was set aside, and any card payment for purchases never entered here.
+  const balance = summary.income - summary.expense - summary.saving - summary.cardBill
   const savingRate = summary.income ? Math.round(summary.saving / summary.income * 100) : 0
   // The payday total belongs to the first day of the cycle being shown.
   const cycleAsset = assets.find((item) => item.snapshot_date === start)
@@ -209,9 +221,9 @@ export function LedgerView({ loading, entries, assets, goal, todayPrompt, assetP
         <form ref={formRef} onSubmit={submit} className="scroll-mt-4 rounded-[1.35rem] border border-[#F0D3E0] bg-white p-5 shadow-[0_8px_24px_rgba(34,64,53,0.08)] sm:p-6">
           <h3 className="flex items-center gap-2 font-bold text-[#2F3660]"><Wallet className="size-5 text-[#E85D8E]" />{editingId !== null ? "기록 수정" : "가계부 쓰기"}</h3>
 
-          {/* Four choices share a narrow column, so each shows its short name and announces the full one. */}
-          <div role="radiogroup" aria-label="지출, 수입, 저축·투자 또는 절제" className="mt-5 grid grid-cols-4 gap-1 rounded-2xl bg-[#F6F2F9] p-1">
-            {typeOrder.map((type) => <button key={type} type="button" role="radio" aria-label={typeMeta[type].label} aria-checked={entryType === type} onClick={() => setEntryType(type)} className={`h-11 whitespace-nowrap rounded-xl text-[0.8rem] font-semibold transition sm:text-sm ${entryType === type ? "bg-white text-[#2B3561] shadow-sm" : "text-[#8A8FA8] hover:text-[#4A5590]"}`}>{typeMeta[type].short}</button>)}
+          {/* Five choices share a narrow column, so each shows its short name and announces the full one. */}
+          <div role="radiogroup" aria-label="지출, 수입, 저축·투자, 절제 또는 전월 카드값" className="mt-5 grid grid-cols-5 gap-1 rounded-2xl bg-[#F6F2F9] p-1">
+            {typeOrder.map((type) => <button key={type} type="button" role="radio" aria-label={typeMeta[type].label} aria-checked={entryType === type} onClick={() => setEntryType(type)} className={`h-11 whitespace-nowrap rounded-xl text-[0.8rem] font-semibold transition ${entryType === type ? "bg-white text-[#2B3561] shadow-sm" : "text-[#8A8FA8] hover:text-[#4A5590]"}`}>{typeMeta[type].short}</button>)}
           </div>
 
           <label className="mt-4 grid gap-1.5 text-sm font-medium">날짜<Input required type="date" max={today} value={entryDate} onChange={(event) => setEntryDate(event.target.value)} className="h-11" /></label>
@@ -236,6 +248,7 @@ export function LedgerView({ loading, entries, assets, goal, todayPrompt, assetP
             </div>
           </fieldset>}
           {entryType === "SAVING" && <p className="mt-4 rounded-xl bg-[#F1F8F3] px-3 py-2 text-xs leading-5 text-[#2F7A4F]">적금·예금·주식·연금처럼 모아 두려고 옮긴 돈입니다. 지출로 세지 않고 따로 집계합니다.</p>}
+          {entryType === "CARD_BILL" && <p className="mt-4 rounded-xl bg-[#F4F1FB] px-3 py-2 text-xs leading-5 text-[#5B4DB0]">가계부에 적지 않은 카드 사용분(가계부를 쓰기 전에 쓴 것)이 통장에서 빠져나갈 때 적어요. 남은 돈에서만 빼고, 지출 통계·그래프·AI 평가에는 넣지 않습니다. 이미 지출로 적은 카드 사용분은 두 번 빠지지 않게 여기에 다시 적지 마세요.</p>}
           {entryType === "RESISTED" && <p className="mt-4 rounded-xl bg-[#FFF8E1] px-3 py-2 text-xs leading-5 text-[#8A6A12]">사고 싶었지만 참은 것과 그 값을 적어요. 실제로 쓴 돈이 아니라서 지출·수입에는 넣지 않고, 위쪽 절제 저금통에 쌓입니다.</p>}
 
           <div className="mt-5 flex gap-2">
@@ -298,7 +311,8 @@ export function LedgerView({ loading, entries, assets, goal, todayPrompt, assetP
             <div className={`${tile} bg-[#E8E3FB]`}><p className="text-xs font-semibold text-[#5B4EA8]">남은 돈</p><p className={`${tileAmount} ${balance < 0 ? "text-[#C0456B]" : "text-[#2B3561]"}`}>{balance < 0 ? "-" : ""}{won(Math.abs(balance))}</p></div>
           </div>
           {summary.resistedCount > 0 && <div className="mt-2 flex items-center justify-between gap-3 rounded-2xl bg-[#FFF1CC] px-4 py-3"><p className="text-xs font-semibold text-[#8A6A12]">참은 소비 {summary.resistedCount}번</p><p className="whitespace-nowrap text-lg font-bold tabular-nums text-[#2B3561]">{won(summary.resisted)}</p></div>}
-          <p className="mt-2 text-xs text-[#8A8FA8]">남은 돈 = 수입 − 지출 − 저축·투자{summary.income > 0 && ` · 수입의 ${savingRate}%를 저축·투자했습니다`}</p>
+          {summary.cardBillCount > 0 && <div className="mt-2 flex items-center justify-between gap-3 rounded-2xl bg-[#F4F1FB] px-4 py-3"><p className="text-xs font-semibold text-[#5B4DB0]">전월 카드값 {summary.cardBillCount}건<span className="block font-normal text-[#8A8FA8]">지출 통계에는 넣지 않음</span></p><p className="whitespace-nowrap text-lg font-bold tabular-nums text-[#2B3561]">-{won(summary.cardBill)}</p></div>}
+          <p className="mt-2 text-xs text-[#8A8FA8]">남은 돈 = 수입 − 지출 − 저축·투자{summary.cardBillCount > 0 && " − 전월 카드값"}{summary.income > 0 && ` · 수입의 ${savingRate}%를 저축·투자했습니다`}</p>
 
           <AssetCard key={`${start}:${cycleAsset?.amount ?? "none"}:${cycleAsset?.travel_amount ?? "none"}`} day={start} current={cycleAsset} previous={previousAsset} saveAsset={saveAsset} removeAsset={removeAsset} pendingPrompt={assetPending && start === today} />
 
@@ -306,7 +320,21 @@ export function LedgerView({ loading, entries, assets, goal, todayPrompt, assetP
             <h3 className="text-sm font-bold text-[#2F3660]">지출은 얼마나 꼭 필요했나요</h3>
             {summary.expense === 0 ? <p className="mt-2 text-sm text-[#A3A7BC]">이 주기에 기록한 지출이 없습니다.</p> : <>
               <div role="img" aria-label={necessityOrder.map((level) => `${necessityMeta[level].label} ${share(summary.byLevel[level])}%`).join(", ")} className="mt-3 flex h-3 overflow-hidden rounded-full bg-[#F3EFF7]">{necessityOrder.map((level) => summary.byLevel[level] > 0 && <span key={level} className={necessityMeta[level].bar} style={{ width: `${summary.byLevel[level] / summary.expense * 100}%` }} />)}</div>
-              <ul className="mt-3 grid gap-2">{necessityOrder.map((level) => <li key={level} className="flex items-center justify-between gap-3 text-sm"><span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${necessityMeta[level].chip}`}>{necessityMeta[level].label}</span><span className="tabular-nums text-[#2F3660]"><span className="font-semibold">{won(summary.byLevel[level])}</span><span className="ml-2 inline-block w-10 text-right text-[#8A8FA8]">{share(summary.byLevel[level])}%</span></span></li>)}</ul>
+              <p className="mt-2 text-xs text-[#8A8FA8]">항목을 누르면 어떤 지출이 들어 있는지 볼 수 있어요.</p>
+              <ul className="mt-2 grid gap-1">{necessityOrder.map((level) => {
+                const items = levelEntries[level]
+                const open = openLevel === level && items.length > 0
+                return <li key={level}>
+                  <button type="button" aria-expanded={open} aria-controls={`ledger-level-${level}`} disabled={items.length === 0} onClick={() => setOpenLevel(open ? null : level)} className={`-mx-2 flex min-h-10 w-[calc(100%+1rem)] flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl px-2 py-1.5 text-left text-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4A3C0] enabled:hover:bg-[#FBF9FC] ${open ? "bg-[#FBF9FC]" : ""}`}>
+                    <span className="flex items-center gap-1.5 whitespace-nowrap"><span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${necessityMeta[level].chip}`}>{necessityMeta[level].label}</span><span className="text-xs text-[#8A8FA8]">{items.length}건</span>{items.length > 0 && <ChevronDown aria-hidden="true" className={`size-4 shrink-0 text-[#8A8FA8] transition-transform ${open ? "rotate-180" : ""}`} />}</span>
+                    <span className="ml-auto shrink-0 whitespace-nowrap tabular-nums text-[#2F3660]"><span className="font-semibold">{won(summary.byLevel[level])}</span><span className="ml-2 inline-block w-10 text-right text-[#8A8FA8]">{share(summary.byLevel[level])}%</span></span>
+                  </button>
+                  {open && <ul id={`ledger-level-${level}`} aria-label={`${necessityMeta[level].label} 지출 내역`} className="mb-2 mt-1 divide-y divide-[#F3EFF7] rounded-xl border border-[#EFE9F4] bg-white">{items.map((entry) => <li key={entry.id} className="flex items-center gap-3 px-3 py-2 text-sm">
+                    <div className="min-w-0 flex-1"><p className="break-words font-medium text-[#2F3660]">{entry.place}</p><p className="mt-0.5 text-xs text-[#8A8FA8]">{dayLabel(entry.entry_date, { month: "numeric", day: "numeric", weekday: "short" })} · {entry.category ? categoryMeta[entry.category].label : UNCATEGORIZED}</p></div>
+                    <p className="shrink-0 font-semibold tabular-nums text-[#2F3660]">{won(entry.amount)}</p>
+                  </li>)}</ul>}
+                </li>
+              })}</ul>
               <p className="mt-3 rounded-xl bg-[#FBF9FC] px-3 py-2 text-sm text-[#5A6185]">줄일 수 있었던 돈은 <strong className="text-[#2B3561]">{won(summary.reducible)}</strong>으로, 지출의 {share(summary.reducible)}%입니다.</p>
             </>}
           </div>
