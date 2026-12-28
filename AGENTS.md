@@ -2680,3 +2680,23 @@ section) for the necessity levels to open the expenses behind them.
   stayed the same; opening "안 써도 됐음" listed its two expenses.
 - Not committed, not deployed. Still pending from 2026-12-27: the owner has not
   run the Worker deploy for `55989a8` (취향 menu, last meal type).
+
+### Deployment record (2026-12-28, 취향 menu, last meal type, card bill type, necessity drill-down)
+
+- Owner said "배포하자" twice: on 2026-12-27 for the 취향 menu and the last
+  meal type (`55989a8`), and on 2026-12-28 for the card bill type and the
+  necessity drill-down (`e16c35a`). The Worker deploy for the first one was not
+  run, so one Worker deploy on 2026-12-28 carried all four changes.
+- Release checks both times: main in sync with origin, secret scan of the diff
+  clean, backend tests pass (290, then 292), build and Worker dry run passed.
+- Render: manual "Deploy latest commit" of `55989a8` (2026-12-27; OpenAPI lists
+  `/api/tastes`, 401 without the token) and of `e16c35a` (2026-12-28; OpenAPI
+  carries `CARD_BILL`, `/health` 200, `/api/ledger` 401 without the token).
+- Neon (read-only): `taste_items` exists with 0 rows after the first deploy;
+  after the second, `ck_ledger_entries_entry_type` lists `CARD_BILL` and
+  `ledger_entries` still holds its 19 rows.
+- Cloudflare Worker: the owner ran the deploy; version
+  `83a45bd2-2c7a-497a-b29c-99b7703ea467` (2026-12-28 04:18 UTC),
+  `APP_INTERNAL_TOKEN` still set, `/`, `/api/health`, `/api/tastes` and
+  `/api/ledger` answer 302 to Cloudflare Access.
+- Still not verified: the owner's own check in the live app.
